@@ -126,10 +126,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     })
 
     const { data: listener } = supabase.auth.onAuthStateChange(async (_event, nextSession) => {
-      setSession(nextSession)
-      setUser(nextSession?.user ?? null)
-      await loadProfileAndGyms(nextSession?.user ?? null)
-      setLoading(false)
+      if (nextSession?.user) {
+        setLoading(true)
+        setSession(nextSession)
+        setUser(nextSession.user)
+        await loadProfileAndGyms(nextSession.user)
+        setLoading(false)
+      } else {
+        setSession(null)
+        setUser(null)
+        setProfile(null)
+        setAvailableGyms([])
+        setActiveGymIdState(null)
+        setLoading(false)
+      }
     })
 
     return () => {

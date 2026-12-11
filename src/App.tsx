@@ -51,9 +51,16 @@ function AppRouter() {
   if (loading) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-background">
-        <div className="flex flex-col items-center gap-3">
+        <div className="flex flex-col items-center gap-4">
           <div className="h-7 w-7 animate-spin rounded-full border-2 border-foreground border-t-transparent" />
-          <p className="text-xs text-muted-foreground">Cargando ENSING Fit...</p>
+          <div className="text-center">
+            <p className="text-sm font-medium text-foreground">
+              {user ? 'Ingresando al sistema...' : 'Cargando ENSING Fit...'}
+            </p>
+            <p className="mt-0.5 text-xs text-muted-foreground">
+              Verificando credenciales y permisos
+            </p>
+          </div>
         </div>
       </div>
     )
