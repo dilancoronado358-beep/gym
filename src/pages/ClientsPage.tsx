@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
+  Copy,
   Download,
   Edit3,
   Eye,
@@ -24,6 +25,7 @@ import { Modal } from '@/components/ui/modal'
 interface ClientRow {
   id: string
   gym_id: string
+  access_code: string
   document_id: string
   first_name: string
   last_name: string
@@ -41,6 +43,7 @@ interface ClientRow {
 }
 
 const EMPTY_FORM = {
+  access_code: '',
   document_id: '',
   first_name: '',
   last_name: '',
@@ -90,7 +93,9 @@ export function ClientsPage() {
       }
       if (search.trim()) {
         const s = search.trim()
-        query = query.or(`first_name.ilike.%${s}%,last_name.ilike.%${s}%,document_id.ilike.%${s}%`)
+        query = query.or(
+          `first_name.ilike.%${s}%,last_name.ilike.%${s}%,document_id.ilike.%${s}%,access_code.ilike.%${s}%`,
+        )
       }
 
       const { data, error } = await query
@@ -156,6 +161,7 @@ export function ClientsPage() {
 
       const payload = {
         gym_id: activeGym.id,
+        access_code: form.access_code.trim().toUpperCase() || null,
         document_id: form.document_id.trim(),
         first_name: form.first_name.trim(),
         last_name: form.last_name.trim(),
@@ -173,17 +179,30 @@ export function ClientsPage() {
       }
 
       if (editingClient) {
-        const { error } = await supabase.from('clients').update(payload).eq('id', editingClient.id)
+        const { data, error } = await supabase
+          .from('clients')
+          .update(payload)
+          .eq('id', editingClient.id)
+          .select('access_code')
+          .single()
         if (error) throw new Error(error.message)
+        return data?.access_code as string | undefined
       } else {
-        const { error } = await supabase
+        const { data, error } = await supabase
           .from('clients')
           .insert({ ...payload, created_by: user?.id ?? null })
+          .select('access_code')
+          .single()
         if (error) throw new Error(error.message)
+        return data?.access_code as string | undefined
       }
     },
-    onSuccess: () => {
-      toast.success(editingClient ? 'Cliente actualizado' : 'Cliente registrado')
+    onSuccess: (assignedCode) => {
+      toast.success(
+        editingClient
+          ? 'Cliente actualizado'
+          : `Cliente registrado · Código especial: ${assignedCode || 'Asignado'}`,
+      )
       queryClient.invalidateQueries({ queryKey: ['clients'] })
       queryClient.invalidateQueries({ queryKey: ['dashboard-metrics'] })
       setFormOpen(false)
@@ -259,6 +278,7 @@ export function ClientsPage() {
   const openEdit = (client: ClientRow) => {
     setEditingClient(client)
     setForm({
+      access_code: client.access_code ?? '',
       document_id: client.document_id,
       first_name: client.first_name,
       last_name: client.last_name,
@@ -279,8 +299,9 @@ export function ClientsPage() {
   const handleExport = () => {
     exportToExcelCSV(
       `clientes-${activeGym?.commercial_name || 'gym'}.csv`,
-      ['Identificación', 'Nombres', 'Apellidos', 'Teléfono', 'Correo', 'Estado', 'Registro'],
+      ['Código Acceso', 'Identificación', 'Nombres', 'Apellidos', 'Teléfono', 'Correo', 'Estado', 'Registro'],
       clients.map((c) => [
+        c.access_code,
         c.document_id,
         c.first_name,
         c.last_name,
@@ -323,7 +344,7 @@ export function ClientsPage() {
         <div className="relative max-w-sm flex-1">
           <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" />
           <Input
-            placeholder="Buscar por identificación, nombre o apellido..."
+            placeholder="Buscar por código, identificación, nombre o apellido..."
             value={search}
             onChange={(e) => {
               setSearch(e.target.value)
@@ -359,6 +380,7 @@ export function ClientsPage() {
           <table className="w-full text-left text-xs">
             <thead>
               <tr className="border-b border-border bg-muted/40 text-[11px] uppercase tracking-wider text-muted-foreground">
+                <th className="px-4 py-3 font-medium">Código</th>
                 <th className="px-4 py-3 font-medium">Identificación</th>
                 <th className="px-4 py-3 font-medium">Cliente</th>
                 <th className="px-4 py-3 font-medium">Contacto</th>
@@ -370,19 +392,33 @@ export function ClientsPage() {
             <tbody className="divide-y divide-border">
               {isLoading ? (
                 <tr>
-                  <td colSpan={6} className="px-4 py-10 text-center text-muted-foreground">
+                  <td colSpan={7} className="px-4 py-10 text-center text-muted-foreground">
                     Cargando clientes...
                   </td>
                 </tr>
               ) : paginated.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="px-4 py-10 text-center text-muted-foreground">
+                  <td colSpan={7} className="px-4 py-10 text-center text-muted-foreground">
                     No se encontraron clientes con los criterios actuales.
                   </td>
                 </tr>
               ) : (
                 paginated.map((c) => (
                   <tr key={c.id} className="hover:bg-muted/30">
+                    <td className="px-4 py-3">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          navigator.clipboard.writeText(c.access_code || '')
+                          toast.success(`Código ${c.access_code} copiado`)
+                        }}
+                        title="Copiar código especial"
+                        className="inline-flex items-center gap-1.5 rounded border border-border bg-secondary px-2 py-0.5 font-mono text-xs font-semibold text-foreground hover:bg-accent cursor-pointer"
+                      >
+                        {c.access_code || '—'}
+                        <Copy className="h-3 w-3 text-muted-foreground" />
+                      </button>
+                    </td>
                     <td className="px-4 py-3 font-mono text-xs">{c.document_id}</td>
                     <td className="px-4 py-3">
                       <p className="font-medium text-foreground">
@@ -497,7 +533,16 @@ export function ClientsPage() {
           }}
           className="space-y-4 text-xs"
         >
-          <div className="grid gap-3 sm:grid-cols-3">
+          <div className="grid gap-3 sm:grid-cols-4">
+            <div className="space-y-1">
+              <label className="font-medium">Código especial (auto)</label>
+              <Input
+                value={form.access_code}
+                onChange={(e) => setForm({ ...form, access_code: e.target.value.toUpperCase() })}
+                placeholder="Automático 6 dígitos"
+                className="font-mono"
+              />
+            </div>
             <div className="space-y-1">
               <label className="font-medium">Identificación / Cédula *</label>
               <Input
@@ -646,7 +691,7 @@ export function ClientsPage() {
         title={detailClient ? `${detailClient.first_name} ${detailClient.last_name}` : ''}
         description={
           detailClient
-            ? `ID: ${detailClient.document_id} · ${detailClient.phone || 'Sin teléfono'} · ${detailClient.email || 'Sin correo'}`
+            ? `Código: ${detailClient.access_code || '—'} · ID: ${detailClient.document_id} · ${detailClient.phone || 'Sin teléfono'}`
             : ''
         }
         maxWidth="2xl"

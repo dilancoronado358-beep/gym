@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
+import { Link } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Fingerprint, Plus, ShieldCheck, ShieldOff, Wifi } from 'lucide-react'
+import { Fingerprint, Plus, ScanLine, ShieldCheck, ShieldOff, Wifi } from 'lucide-react'
 import { toast } from 'sonner'
 import { useAuth } from '@/contexts/AuthContext'
 import { supabase } from '@/lib/supabase'
@@ -322,6 +323,12 @@ export function AccessControlPage() {
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          <Link to="/pantalla-registro">
+            <Button variant="outline" size="sm">
+              <ScanLine className="h-3.5 w-3.5" />
+              Pantalla de Registro
+            </Button>
+          </Link>
           <Button variant="outline" size="sm" onClick={checkBridge}>
             <Wifi className="h-3.5 w-3.5" />
             Puente local:{' '}

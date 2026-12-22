@@ -1,7 +1,8 @@
 import { useState } from 'react'
+import { Link } from 'react-router-dom'
 import { z } from 'zod'
 import { toast } from 'sonner'
-import { Eye, EyeOff, KeyRound, Lock, Mail, User } from 'lucide-react'
+import { Eye, EyeOff, KeyRound, Lock, Mail, ScanLine, User } from 'lucide-react'
 import { useAuth } from '@/contexts/AuthContext'
 import { BRANDING } from '@/lib/branding'
 
@@ -192,7 +193,15 @@ export function LoginPage() {
             </button>
           </form>
 
-          <div className="mt-6 border-t border-zinc-800 pt-5 text-center text-xs text-zinc-400">
+          <div className="mt-6 space-y-4 border-t border-zinc-800 pt-5 text-center text-xs text-zinc-400">
+            <Link
+              to="/pantalla-registro"
+              className="flex h-10 w-full items-center justify-center gap-2 rounded border border-zinc-700 bg-zinc-900/90 text-xs font-semibold uppercase tracking-[0.12em] text-white transition-colors hover:border-white hover:bg-zinc-800"
+            >
+              <ScanLine className="h-4 w-4" />
+              Pantalla de Registro
+            </Link>
+
             {mode === 'login' ? (
               <p>
                 ¿No tienes cuenta?{' '}

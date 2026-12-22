@@ -14,6 +14,7 @@ import { DashboardPage } from '@/pages/DashboardPage'
 import { GymOnboardingPage } from '@/pages/GymOnboardingPage'
 import { InventoryPage } from '@/pages/InventoryPage'
 import { InvoicesPage } from '@/pages/InvoicesPage'
+import { KioskCheckInPage } from '@/pages/KioskCheckInPage'
 import { LoginPage } from '@/pages/LoginPage'
 import { MembershipsPage } from '@/pages/MembershipsPage'
 import { NotificationsPage } from '@/pages/NotificationsPage'
@@ -70,17 +71,24 @@ function AppRouter() {
     return (
       <Routes>
         <Route path="/login" element={<LoginPage />} />
+        <Route path="/pantalla-registro" element={<KioskCheckInPage />} />
         <Route path="*" element={<Navigate to="/login" replace />} />
       </Routes>
     )
   }
 
   if (!activeGym) {
-    return <GymOnboardingPage />
+    return (
+      <Routes>
+        <Route path="/pantalla-registro" element={<KioskCheckInPage />} />
+        <Route path="*" element={<GymOnboardingPage />} />
+      </Routes>
+    )
   }
 
   return (
     <Routes>
+      <Route path="/pantalla-registro" element={<KioskCheckInPage />} />
       <Route element={<AppLayout />}>
         <Route path="/" element={<DashboardPage />} />
         <Route path="/clientes" element={<RoleRoute moduleKey="clients"><ClientsPage /></RoleRoute>} />

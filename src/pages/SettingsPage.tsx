@@ -1,5 +1,6 @@
 import { useState } from 'react'
-import { useMutation, useQuery } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { Edit3, Plus, Quote, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
 import { useAuth } from '@/contexts/AuthContext'
 import { ROLE_LABELS } from '@/lib/permissions'
@@ -8,11 +9,24 @@ import { formatDateTime } from '@/lib/utils'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { Modal } from '@/components/ui/modal'
 import type { UserRole } from '@/types/database'
 
+interface DailyPhraseRow {
+  id: string
+  gym_id: string
+  phrase: string
+  author: string | null
+  scheduled_date: string | null
+  active: boolean
+  sort_order: number
+  created_at: string
+}
+
 export function SettingsPage() {
-  const { activeGym, refreshAuth } = useAuth()
-  const [tab, setTab] = useState<'gym' | 'users' | 'audit'>('gym')
+  const { activeGym, user, refreshAuth } = useAuth()
+  const queryClient = useQueryClient()
+  const [tab, setTab] = useState<'gym' | 'phrases' | 'users' | 'audit'>('gym')
 
   const [gymForm, setGymForm] = useState({
     commercial_name: activeGym?.commercial_name || '',
@@ -20,6 +34,15 @@ export function SettingsPage() {
     phone: activeGym?.phone || '',
     address: activeGym?.address || '',
     email: activeGym?.email || '',
+  })
+
+  const [phraseModal, setPhraseModal] = useState(false)
+  const [editingPhrase, setEditingPhrase] = useState<DailyPhraseRow | null>(null)
+  const [phraseForm, setPhraseForm] = useState({
+    phrase: '',
+    author: '',
+    scheduled_date: '',
+    active: true,
   })
 
   const { data: users = [], refetch: refetchUsers } = useQuery({
@@ -32,6 +55,21 @@ export function SettingsPage() {
         .eq('gym_id', activeGym!.id)
         .order('full_name')
       return data ?? []
+    },
+  })
+
+  const { data: phrases = [] } = useQuery<DailyPhraseRow[]>({
+    queryKey: ['daily-phrases', activeGym?.id],
+    enabled: Boolean(supabase && activeGym?.id),
+    queryFn: async () => {
+      const { data, error } = await supabase!
+        .from('daily_phrases')
+        .select('*')
+        .eq('gym_id', activeGym!.id)
+        .order('sort_order', { ascending: true })
+        .order('created_at', { ascending: true })
+      if (error) throw new Error(error.message)
+      return (data ?? []) as DailyPhraseRow[]
     },
   })
 
@@ -71,6 +109,57 @@ export function SettingsPage() {
     onError: (err: Error) => toast.error(err.message),
   })
 
+  const savePhraseMutation = useMutation({
+    mutationFn: async () => {
+      if (!supabase || !activeGym?.id) throw new Error('Sesión no activa')
+      if (!phraseForm.phrase.trim()) throw new Error('Escribe el texto de la frase')
+
+      const payload = {
+        gym_id: activeGym.id,
+        phrase: phraseForm.phrase.trim(),
+        author: phraseForm.author.trim() || null,
+        scheduled_date: phraseForm.scheduled_date || null,
+        active: phraseForm.active,
+        updated_at: new Date().toISOString(),
+      }
+
+      if (editingPhrase) {
+        const { error } = await supabase
+          .from('daily_phrases')
+          .update(payload)
+          .eq('id', editingPhrase.id)
+        if (error) throw new Error(error.message)
+      } else {
+        const { error } = await supabase.from('daily_phrases').insert({
+          ...payload,
+          sort_order: phrases.length + 1,
+          created_by: user?.id ?? null,
+        })
+        if (error) throw new Error(error.message)
+      }
+    },
+    onSuccess: () => {
+      toast.success(editingPhrase ? 'Frase actualizada' : 'Frase agregada')
+      queryClient.invalidateQueries({ queryKey: ['daily-phrases'] })
+      setPhraseModal(false)
+      setEditingPhrase(null)
+    },
+    onError: (err: Error) => toast.error(err.message),
+  })
+
+  const deletePhraseMutation = useMutation({
+    mutationFn: async (id: string) => {
+      if (!supabase) return
+      const { error } = await supabase.from('daily_phrases').delete().eq('id', id)
+      if (error) throw new Error(error.message)
+    },
+    onSuccess: () => {
+      toast.success('Frase eliminada')
+      queryClient.invalidateQueries({ queryKey: ['daily-phrases'] })
+    },
+    onError: (err: Error) => toast.error(err.message),
+  })
+
   const updateUserRole = async (profileId: string, role: UserRole) => {
     if (!supabase) return
     const { error } = await supabase.from('profiles').update({ role }).eq('id', profileId)
@@ -82,19 +171,34 @@ export function SettingsPage() {
     }
   }
 
+  // Calcular qué frase corresponde al día de hoy (misma lógica determinística que el RPC)
+  const todayStr = new Date().toISOString().slice(0, 10)
+  const scheduledToday = phrases.find((p) => p.active && p.scheduled_date === todayStr)
+  const rotatingPool = phrases.filter((p) => p.active && !p.scheduled_date)
+  const daysSinceEpoch = Math.floor(
+    (new Date(`${todayStr}T00:00:00Z`).getTime() - new Date('2025-01-01T00:00:00Z').getTime()) /
+      86_400_000,
+  )
+  const todaysPhrase =
+    scheduledToday ??
+    (rotatingPool.length > 0
+      ? rotatingPool[((daysSinceEpoch % rotatingPool.length) + rotatingPool.length) % rotatingPool.length]
+      : null)
+
   return (
     <div className="space-y-5">
       <div>
         <h1 className="text-xl font-semibold tracking-tight">Configuración y Auditoría</h1>
         <p className="text-xs text-muted-foreground">
-          Información tributaria, usuarios, roles y registro inmutable de auditoría.
+          Datos del gimnasio, frases diarias de la pantalla de registro, usuarios y auditoría.
         </p>
       </div>
 
-      <div className="flex gap-1 border-b border-border text-xs">
+      <div className="flex flex-wrap gap-1 border-b border-border text-xs">
         {(
           [
             ['gym', 'Datos del Gimnasio'],
+            ['phrases', `Frases Diarias (${phrases.length})`],
             ['users', `Usuarios y Roles (${users.length})`],
             ['audit', 'Auditoría de Movimientos'],
           ] as const
@@ -167,6 +271,116 @@ export function SettingsPage() {
         </form>
       )}
 
+      {tab === 'phrases' && (
+        <div className="space-y-5">
+          {/* Today's Preview */}
+          <div className="rounded-md border border-border bg-card p-5">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+              <div className="flex items-start gap-3">
+                <Quote className="mt-0.5 h-5 w-5 shrink-0 text-muted-foreground" />
+                <div>
+                  <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                    Frase activa hoy ({todayStr}) — Rota automáticamente cada día
+                  </p>
+                  <p className="mt-1 text-base font-semibold text-foreground">
+                    {todaysPhrase ? `“${todaysPhrase.phrase}”` : 'Sin frases activas registradas.'}
+                  </p>
+                  {todaysPhrase?.author && (
+                    <p className="mt-0.5 text-xs text-muted-foreground">— {todaysPhrase.author}</p>
+                  )}
+                </div>
+              </div>
+              <Button
+                size="sm"
+                onClick={() => {
+                  setEditingPhrase(null)
+                  setPhraseForm({ phrase: '', author: activeGym?.commercial_name || '', scheduled_date: '', active: true })
+                  setPhraseModal(true)
+                }}
+              >
+                <Plus className="h-3.5 w-3.5" />
+                Nueva Frase
+              </Button>
+            </div>
+          </div>
+
+          {/* Phrases List */}
+          <div className="overflow-hidden rounded-md border border-border bg-card">
+            <table className="w-full text-left text-xs">
+              <thead>
+                <tr className="border-b border-border bg-muted/40 text-[11px] uppercase tracking-wider text-muted-foreground">
+                  <th className="px-4 py-2.5">Frase</th>
+                  <th className="px-4 py-2.5">Programación</th>
+                  <th className="px-4 py-2.5">Estado</th>
+                  <th className="px-4 py-2.5 text-right">Acciones</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-border">
+                {phrases.length === 0 ? (
+                  <tr>
+                    <td colSpan={4} className="px-4 py-8 text-center text-muted-foreground">
+                      Agrega varias frases para que cada día aparezca una diferente al registrar entrada.
+                    </td>
+                  </tr>
+                ) : (
+                  phrases.map((p) => (
+                    <tr key={p.id} className="hover:bg-muted/30">
+                      <td className="px-4 py-3">
+                        <p className="font-medium text-foreground">“{p.phrase}”</p>
+                        {p.author && (
+                          <p className="text-[11px] text-muted-foreground">— {p.author}</p>
+                        )}
+                      </td>
+                      <td className="px-4 py-3 text-muted-foreground">
+                        {p.scheduled_date ? (
+                          <Badge variant="outline">Fecha fija: {p.scheduled_date}</Badge>
+                        ) : (
+                          <span>Rotación diaria automática</span>
+                        )}
+                      </td>
+                      <td className="px-4 py-3">
+                        <Badge variant={p.active ? 'default' : 'secondary'}>
+                          {p.active ? 'Activa' : 'Inactiva'}
+                        </Badge>
+                      </td>
+                      <td className="px-4 py-3 text-right">
+                        <div className="inline-flex items-center gap-1">
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            title="Editar frase"
+                            onClick={() => {
+                              setEditingPhrase(p)
+                              setPhraseForm({
+                                phrase: p.phrase,
+                                author: p.author ?? '',
+                                scheduled_date: p.scheduled_date ?? '',
+                                active: p.active,
+                              })
+                              setPhraseModal(true)
+                            }}
+                          >
+                            <Edit3 className="h-3.5 w-3.5" />
+                          </Button>
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            title="Eliminar frase"
+                            onClick={() => deletePhraseMutation.mutate(p.id)}
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </Button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
       {tab === 'users' && (
         <div className="overflow-hidden rounded-md border border-border bg-card">
           <table className="w-full text-left text-xs">
@@ -236,6 +450,72 @@ export function SettingsPage() {
           </table>
         </div>
       )}
+
+      {/* Create / Edit Phrase Modal */}
+      <Modal
+        open={phraseModal}
+        onClose={() => setPhraseModal(false)}
+        title={editingPhrase ? 'Editar Frase Diaria' : 'Nueva Frase Diaria'}
+        description="Si dejas la fecha vacía, la frase rotará automáticamente cada día en la Pantalla de Registro."
+        maxWidth="md"
+      >
+        <form
+          onSubmit={(e) => {
+            e.preventDefault()
+            savePhraseMutation.mutate()
+          }}
+          className="space-y-4 text-xs"
+        >
+          <div className="space-y-1">
+            <label className="font-medium">Frase motivacional o mensaje *</label>
+            <textarea
+              rows={3}
+              required
+              value={phraseForm.phrase}
+              onChange={(e) => setPhraseForm({ ...phraseForm, phrase: e.target.value })}
+              placeholder="Ej. La disciplina de hoy construye los resultados de mañana."
+              className="w-full rounded border border-input bg-card p-2.5 text-sm focus:outline-none focus:ring-1 focus:ring-ring"
+            />
+          </div>
+
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div className="space-y-1">
+              <label className="font-medium">Autor / Firma (opcional)</label>
+              <Input
+                value={phraseForm.author}
+                onChange={(e) => setPhraseForm({ ...phraseForm, author: e.target.value })}
+                placeholder={activeGym?.commercial_name || 'ENSING Fit'}
+              />
+            </div>
+            <div className="space-y-1">
+              <label className="font-medium">Fecha específica (opcional)</label>
+              <Input
+                type="date"
+                value={phraseForm.scheduled_date}
+                onChange={(e) => setPhraseForm({ ...phraseForm, scheduled_date: e.target.value })}
+              />
+            </div>
+          </div>
+
+          <label className="flex items-center gap-2 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={phraseForm.active}
+              onChange={(e) => setPhraseForm({ ...phraseForm, active: e.target.checked })}
+            />
+            <span>Frase activa para mostrar en Pantalla de Registro</span>
+          </label>
+
+          <div className="flex justify-end gap-2 border-t border-border pt-3">
+            <Button type="button" variant="outline" onClick={() => setPhraseModal(false)}>
+              Cancelar
+            </Button>
+            <Button type="submit" disabled={savePhraseMutation.isPending}>
+              Guardar Frase
+            </Button>
+          </div>
+        </form>
+      </Modal>
     </div>
   )
 }
