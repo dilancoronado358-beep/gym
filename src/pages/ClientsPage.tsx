@@ -289,6 +289,23 @@ export function ClientsPage() {
     onError: (err: Error) => toast.error(err.message),
   })
 
+  const resetPortalPasswordMutation = useMutation({
+    mutationFn: async (client: ClientRow) => {
+      if (!supabase) throw new Error('Sesión no activa')
+      const { error } = await supabase.rpc('reset_client_portal_password', {
+        p_client_id: client.id,
+      })
+      if (error) throw new Error(error.message)
+      return client
+    },
+    onSuccess: (client) => {
+      toast.success(
+        `Contraseña del portal restablecida para ${client.first_name}. Podrá crear una nueva al ingresar.`,
+      )
+    },
+    onError: (err: Error) => toast.error(err.message),
+  })
+
   const deleteClientMutation = useMutation({
     mutationFn: async (clientId: string) => {
       if (!supabase) throw new Error('Sesión no activa')
@@ -439,7 +456,7 @@ export function ClientsPage() {
             className="h-9 pl-9 text-xs"
           />
         </div>
-        <div className="inline-flex rounded border border-border bg-card p-0.5 text-xs">
+        <div className="flex overflow-x-auto no-scrollbar rounded border border-border bg-card p-0.5 text-xs">
           {(['ALL', 'ACTIVO', 'INACTIVO', 'SUSPENDIDO'] as const).map((st) => (
             <button
               key={st}
@@ -448,7 +465,7 @@ export function ClientsPage() {
                 setStatusFilter(st)
                 setPage(0)
               }}
-              className={`rounded-sm px-2.5 py-1 font-medium cursor-pointer ${
+              className={`shrink-0 rounded-sm px-2.5 py-1 font-medium cursor-pointer ${
                 statusFilter === st
                   ? 'bg-primary text-primary-foreground'
                   : 'text-muted-foreground hover:text-foreground'
@@ -460,8 +477,105 @@ export function ClientsPage() {
         </div>
       </div>
 
-      {/* Table */}
-      <div className="overflow-hidden rounded-md border border-border bg-card">
+      {/* Mobile Cards View */}
+      <div className="space-y-3 md:hidden">
+        {isLoading ? (
+          <div className="rounded-md border border-border bg-card p-8 text-center text-xs text-muted-foreground">
+            Cargando clientes...
+          </div>
+        ) : paginated.length === 0 ? (
+          <div className="rounded-md border border-border bg-card p-8 text-center text-xs text-muted-foreground">
+            No se encontraron clientes con los criterios actuales.
+          </div>
+        ) : (
+          paginated.map((c) => (
+            <div key={c.id} className="rounded-md border border-border bg-card p-4 space-y-3 text-xs">
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="truncate text-sm font-semibold text-foreground">
+                    {c.first_name} {c.last_name}
+                  </p>
+                  <p className="font-mono text-[11px] text-muted-foreground">
+                    ID: {c.document_id} {c.phone ? `· ${c.phone}` : ''}
+                  </p>
+                </div>
+                <Badge
+                  variant={
+                    c.status === 'ACTIVO'
+                      ? 'default'
+                      : c.status === 'SUSPENDIDO'
+                        ? 'destructive'
+                        : 'secondary'
+                  }
+                >
+                  {c.status}
+                </Badge>
+              </div>
+
+              <div className="flex items-center justify-between border-t border-border pt-2.5">
+                {c.access_code ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      navigator.clipboard.writeText(c.access_code || '')
+                      toast.success(`Código ${c.access_code} copiado`)
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded border border-border bg-secondary px-2 py-1 font-mono text-xs font-semibold cursor-pointer"
+                  >
+                    Cód: {c.access_code}
+                    <Copy className="h-3 w-3 text-muted-foreground" />
+                  </button>
+                ) : (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => regenerateOneCodeMutation.mutate(c)}
+                  >
+                    <KeyRound className="h-3 w-3" />
+                    Generar código
+                  </Button>
+                )}
+
+                <div className="inline-flex items-center gap-0.5">
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    title="Registrar Facial"
+                    onClick={() => requestTabletFaceMutation.mutate(c)}
+                  >
+                    <ScanFace className="h-4 w-4" />
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    title="Ver historial"
+                    onClick={() => {
+                      setDetailClient(c)
+                      setDetailTab('memberships')
+                    }}
+                  >
+                    <Eye className="h-4 w-4" />
+                  </Button>
+                  <Button variant="ghost" size="icon" title="Editar" onClick={() => openEdit(c)}>
+                    <Edit3 className="h-4 w-4" />
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    title="Eliminar"
+                    onClick={() => setDeleteTarget(c)}
+                  >
+                    <Trash2 className="h-4 w-4 text-destructive" />
+                  </Button>
+                </div>
+              </div>
+            </div>
+          ))
+        )}
+      </div>
+
+      {/* Desktop Table */}
+      <div className="hidden overflow-hidden rounded-md border border-border bg-card md:block">
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs">
             <thead>
@@ -559,6 +673,14 @@ export function ClientsPage() {
                     </td>
                     <td className="px-4 py-3 text-right">
                       <div className="inline-flex items-center gap-1">
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          title="Restablecer contraseña del Portal de Clientes"
+                          onClick={() => resetPortalPasswordMutation.mutate(c)}
+                        >
+                          <KeyRound className="h-3.5 w-3.5" />
+                        </Button>
                         <Button
                           variant="ghost"
                           size="icon"

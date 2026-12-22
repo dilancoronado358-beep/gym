@@ -9,6 +9,7 @@ import { AppLayout } from '@/components/layout/AppLayout'
 import { AccessControlPage } from '@/pages/AccessControlPage'
 import { AttendancePage } from '@/pages/AttendancePage'
 import { CashRegisterPage } from '@/pages/CashRegisterPage'
+import { ClientPortalPage } from '@/pages/ClientPortalPage'
 import { ClientsPage } from '@/pages/ClientsPage'
 import { DashboardPage } from '@/pages/DashboardPage'
 import { GymOnboardingPage } from '@/pages/GymOnboardingPage'
@@ -73,6 +74,7 @@ function AppRouter() {
       <Routes>
         <Route path="/login" element={<LoginPage />} />
         <Route path="/pantalla-registro" element={<KioskCheckInPage />} />
+        <Route path="/mi-rutina" element={<ClientPortalPage />} />
         <Route path="*" element={<Navigate to="/login" replace />} />
       </Routes>
     )
@@ -82,6 +84,7 @@ function AppRouter() {
     return (
       <Routes>
         <Route path="/pantalla-registro" element={<KioskCheckInPage />} />
+        <Route path="/mi-rutina" element={<ClientPortalPage />} />
         <Route path="*" element={<GymOnboardingPage />} />
       </Routes>
     )
@@ -90,6 +93,7 @@ function AppRouter() {
   return (
     <Routes>
       <Route path="/pantalla-registro" element={<KioskCheckInPage />} />
+      <Route path="/mi-rutina" element={<ClientPortalPage />} />
       <Route element={<AppLayout />}>
         <Route path="/" element={<DashboardPage />} />
         <Route path="/clientes" element={<RoleRoute moduleKey="clients"><ClientsPage /></RoleRoute>} />

@@ -426,7 +426,7 @@ export function CashRegisterPage() {
       </div>
 
       {/* Tabs */}
-      <div className="flex gap-1 border-b border-border text-xs">
+      <div className="flex overflow-x-auto no-scrollbar gap-1 border-b border-border text-xs">
         {(
           [
             ['active', 'Turno Actual y Arqueo'],
@@ -439,7 +439,7 @@ export function CashRegisterPage() {
             key={key}
             type="button"
             onClick={() => setTab(key)}
-            className={`border-b-2 px-4 py-2 font-medium cursor-pointer ${
+            className={`shrink-0 whitespace-nowrap border-b-2 px-4 py-2 font-medium cursor-pointer ${
               tab === key
                 ? 'border-foreground text-foreground'
                 : 'border-transparent text-muted-foreground hover:text-foreground'

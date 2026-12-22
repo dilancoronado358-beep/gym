@@ -77,6 +77,11 @@
   * {
     border-color: var(--border);
   }
+  html,
+  body {
+    overflow-x: hidden;
+    -webkit-tap-highlight-color: transparent;
+  }
   body {
     font-family: var(--font-sans);
     background-color: var(--background);
@@ -84,6 +89,22 @@
     letter-spacing: -0.01em;
     font-feature-settings: "cv02", "cv03", "cv04", "cv11";
   }
+  /* Evitar zoom automático molesto en iOS Safari al tocar inputs */
+  @media (max-width: 640px) {
+    input,
+    select,
+    textarea {
+      font-size: 16px !important;
+    }
+  }
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
 }
 
 .tabular-nums {

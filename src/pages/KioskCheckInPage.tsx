@@ -454,7 +454,7 @@ export function KioskCheckInPage() {
       </header>
 
       {/* Main Content */}
-      <main className="mx-auto flex w-full max-w-6xl flex-1 items-center justify-center px-5 py-8">
+      <main className="mx-auto flex w-full max-w-6xl flex-1 items-center justify-center px-4 py-5 pb-[max(2rem,env(safe-area-inset-bottom))] sm:px-5 sm:py-8">
         {/* AUTOMATIC REMOTE FACIAL ENROLLMENT MODE (Triggered from Control Principal) */}
         {pendingEnrollment ? (
           <div className="w-full max-w-xl overflow-hidden rounded-md border border-zinc-700 bg-[#111113] shadow-2xl">

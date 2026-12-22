@@ -479,7 +479,7 @@ export function MembershipsPage() {
       </div>
 
       {/* Tabs */}
-      <div className="flex gap-1 border-b border-border text-xs">
+      <div className="flex overflow-x-auto no-scrollbar gap-1 border-b border-border text-xs">
         <button
           type="button"
           onClick={() => setTab('memberships')}
@@ -516,13 +516,13 @@ export function MembershipsPage() {
                 className="h-9 pl-9 text-xs"
               />
             </div>
-            <div className="flex flex-wrap gap-1 rounded border border-border bg-card p-0.5 text-xs">
+            <div className="flex overflow-x-auto no-scrollbar gap-1 rounded border border-border bg-card p-0.5 text-xs">
               {['ALL', 'ACTIVA', 'PROXIMA_A_VENCER', 'VENCIDA', 'CONGELADA', 'SUSPENDIDA'].map((st) => (
                 <button
                   key={st}
                   type="button"
                   onClick={() => setStatusFilter(st)}
-                  className={`rounded-sm px-2.5 py-1 font-medium cursor-pointer ${
+                  className={`shrink-0 rounded-sm px-2.5 py-1 font-medium cursor-pointer ${
                     statusFilter === st
                       ? 'bg-primary text-primary-foreground'
                       : 'text-muted-foreground hover:text-foreground'
@@ -534,7 +534,108 @@ export function MembershipsPage() {
             </div>
           </div>
 
-          <div className="overflow-hidden rounded-md border border-border bg-card">
+          {/* Mobile Cards View */}
+          <div className="space-y-3 md:hidden">
+            {isLoading ? (
+              <div className="rounded-md border border-border bg-card p-8 text-center text-xs text-muted-foreground">
+                Cargando membresías...
+              </div>
+            ) : filteredMemberships.length === 0 ? (
+              <div className="rounded-md border border-border bg-card p-8 text-center text-xs text-muted-foreground">
+                No hay membresías registradas.
+              </div>
+            ) : (
+              filteredMemberships.map((m) => {
+                const effStatus = computeEffectiveStatus(m)
+                const daysLeft = calcDaysRemaining(m.end_date)
+                return (
+                  <div key={m.id} className="rounded-md border border-border bg-card p-4 space-y-2.5 text-xs">
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <p className="text-sm font-semibold">
+                          {m.clients?.first_name} {m.clients?.last_name}
+                        </p>
+                        <p className="text-muted-foreground">{m.membership_plans?.name}</p>
+                      </div>
+                      <Badge
+                        variant={
+                          effStatus === 'ACTIVA'
+                            ? 'default'
+                            : effStatus === 'PROXIMA_A_VENCER'
+                              ? 'warning'
+                              : effStatus === 'VENCIDA' || effStatus === 'CANCELADA'
+                                ? 'destructive'
+                                : 'secondary'
+                        }
+                      >
+                        {effStatus.replace(/_/g, ' ')}
+                      </Badge>
+                    </div>
+                    <div className="flex items-center justify-between text-[11px] text-muted-foreground tabular-nums">
+                      <span>
+                        {m.start_date} → {m.end_date}
+                      </span>
+                      <span className="font-semibold text-foreground">
+                        {daysLeft >= 0 ? `${daysLeft} d rest.` : `Vencida (${Math.abs(daysLeft)}d)`}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between border-t border-border pt-2.5">
+                      <span className="text-sm font-bold tabular-nums">
+                        {formatCurrency(Number(m.price_charged), currency)}
+                      </span>
+                      <div className="inline-flex items-center gap-1">
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => {
+                            setEditingMembership(m)
+                            setEditMemForm({
+                              start_date: m.start_date,
+                              end_date: m.end_date,
+                              price_charged: String(m.price_charged),
+                              status: m.status,
+                              notes: m.notes ?? '',
+                            })
+                            setEditMemModal(true)
+                          }}
+                        >
+                          <Edit3 className="h-3 w-3" />
+                          Editar
+                        </Button>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => {
+                            const matchedPlan = plans.find((p) => p.id === m.plan_id)
+                            setAssignForm({
+                              client_id: m.client_id,
+                              plan_id: m.plan_id,
+                              start_date:
+                                daysLeft > 0 ? m.end_date : new Date().toISOString().slice(0, 10),
+                              custom_price: matchedPlan
+                                ? String(matchedPlan.price)
+                                : String(m.price_charged),
+                              discount: '0',
+                              register_payment: true,
+                              payment_method_id: paymentMethods[0]?.id ?? '',
+                              bank_reference: '',
+                              notes: 'Renovación de membresía',
+                            })
+                            setAssignOpen(true)
+                          }}
+                        >
+                          <RefreshCw className="h-3 w-3" />
+                          Renovar
+                        </Button>
+                      </div>
+                    </div>
+                  </div>
+                )
+              })
+            )}
+          </div>
+
+          <div className="hidden overflow-hidden rounded-md border border-border bg-card md:block">
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
                 <thead>
