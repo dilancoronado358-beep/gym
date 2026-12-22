@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Plus } from 'lucide-react'
+import { Plus, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
 import { useAuth } from '@/contexts/AuthContext'
 import { supabase } from '@/lib/supabase'
@@ -16,6 +16,16 @@ export function RoutinesPage() {
   const [tab, setTab] = useState<'routines' | 'progress'>('routines')
   const [routineModal, setRoutineModal] = useState(false)
   const [measureModal, setMeasureModal] = useState(false)
+  const [addExRoutine, setAddExRoutine] = useState<any | null>(null)
+  const [addExForm, setAddExForm] = useState({
+    day_of_week: 'Lunes',
+    exercise_name: '',
+    sets: '4',
+    reps: '12',
+    weight_kg: '',
+    rest_seconds: '60',
+    notes: '',
+  })
 
   const [routineForm, setRoutineForm] = useState({
     client_id: '',
@@ -135,6 +145,52 @@ export function RoutinesPage() {
     onError: (err: Error) => toast.error(err.message),
   })
 
+  const addExerciseMutation = useMutation({
+    mutationFn: async () => {
+      if (!supabase || !addExRoutine) return
+      if (!addExForm.exercise_name.trim()) throw new Error('Ingresa el nombre del ejercicio')
+      const { error } = await supabase.from('routine_exercises').insert({
+        routine_id: addExRoutine.id,
+        day_of_week: addExForm.day_of_week,
+        exercise_name: addExForm.exercise_name.trim(),
+        sets: Number(addExForm.sets || 3),
+        reps: addExForm.reps || '12',
+        weight_kg: addExForm.weight_kg ? Number(addExForm.weight_kg) : null,
+        rest_seconds: Number(addExForm.rest_seconds || 60),
+        notes: addExForm.notes.trim() || null,
+      })
+      if (error) throw new Error(error.message)
+    },
+    onSuccess: () => {
+      toast.success('Ejercicio agregado a la rutina')
+      queryClient.invalidateQueries({ queryKey: ['routines'] })
+      setAddExRoutine(null)
+      setAddExForm({
+        day_of_week: 'Lunes',
+        exercise_name: '',
+        sets: '4',
+        reps: '12',
+        weight_kg: '',
+        rest_seconds: '60',
+        notes: '',
+      })
+    },
+    onError: (err: Error) => toast.error(err.message),
+  })
+
+  const deleteExerciseMutation = useMutation({
+    mutationFn: async (exId: string) => {
+      if (!supabase) return
+      const { error } = await supabase.from('routine_exercises').delete().eq('id', exId)
+      if (error) throw new Error(error.message)
+    },
+    onSuccess: () => {
+      toast.success('Ejercicio eliminado')
+      queryClient.invalidateQueries({ queryKey: ['routines'] })
+    },
+    onError: (err: Error) => toast.error(err.message),
+  })
+
   const createMeasureMutation = useMutation({
     mutationFn: async () => {
       if (!supabase || !activeGym?.id) return
@@ -226,19 +282,39 @@ export function RoutinesPage() {
                       {r.staff ? ` · Entrenador: ${r.staff.first_name} ${r.staff.last_name}` : ''}
                     </p>
                   </div>
-                  <Badge variant="outline">{r.goal || 'General'}</Badge>
+                  <div className="flex items-center gap-1.5">
+                    <Badge variant="outline">{r.goal || 'General'}</Badge>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => setAddExRoutine(r)}
+                    >
+                      <Plus className="h-3 w-3" />
+                      Ejercicio
+                    </Button>
+                  </div>
                 </div>
                 {(r.routine_exercises ?? []).length > 0 && (
                   <div className="mt-3 divide-y divide-border border-t border-border pt-2">
                     {r.routine_exercises.map((ex: any) => (
-                      <div key={ex.id} className="flex items-center justify-between py-1.5">
+                      <div key={ex.id} className="flex items-center justify-between gap-2 py-1.5">
                         <span>
                           <strong>{ex.day_of_week}:</strong> {ex.exercise_name}
                         </span>
-                        <span className="tabular-nums text-muted-foreground">
-                          {ex.sets}×{ex.reps} · {ex.weight_kg ? `${ex.weight_kg}kg` : 'Libre'} ·{' '}
-                          {ex.rest_seconds}s
-                        </span>
+                        <div className="flex items-center gap-2">
+                          <span className="tabular-nums text-muted-foreground">
+                            {ex.sets}×{ex.reps} · {ex.weight_kg ? `${ex.weight_kg}kg` : 'Libre'} ·{' '}
+                            {ex.rest_seconds}s
+                          </span>
+                          <button
+                            type="button"
+                            title="Quitar ejercicio"
+                            onClick={() => deleteExerciseMutation.mutate(ex.id)}
+                            className="text-muted-foreground hover:text-destructive cursor-pointer"
+                          >
+                            <Trash2 className="h-3 w-3" />
+                          </button>
+                        </div>
                       </div>
                     ))}
                   </div>
@@ -456,6 +532,82 @@ export function RoutinesPage() {
               Cancelar
             </Button>
             <Button type="submit">Guardar Evaluación</Button>
+          </div>
+        </form>
+      </Modal>
+      {/* Add Exercise to Existing Routine Modal */}
+      <Modal
+        open={Boolean(addExRoutine)}
+        onClose={() => setAddExRoutine(null)}
+        title={`Agregar Ejercicio a: ${addExRoutine?.name || ''}`}
+        maxWidth="md"
+      >
+        <form
+          onSubmit={(e) => {
+            e.preventDefault()
+            addExerciseMutation.mutate()
+          }}
+          className="space-y-3 text-xs"
+        >
+          <div className="grid gap-3 sm:grid-cols-2">
+            <select
+              value={addExForm.day_of_week}
+              onChange={(e) => setAddExForm({ ...addExForm, day_of_week: e.target.value })}
+              className="h-10 rounded border border-input bg-card px-3 text-xs"
+            >
+              {['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado', 'Domingo'].map(
+                (d) => (
+                  <option key={d} value={d}>
+                    {d}
+                  </option>
+                ),
+              )}
+            </select>
+            <Input
+              placeholder="Nombre del ejercicio *"
+              value={addExForm.exercise_name}
+              onChange={(e) => setAddExForm({ ...addExForm, exercise_name: e.target.value })}
+              required
+            />
+          </div>
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+            <Input
+              type="number"
+              placeholder="Series"
+              value={addExForm.sets}
+              onChange={(e) => setAddExForm({ ...addExForm, sets: e.target.value })}
+            />
+            <Input
+              placeholder="Reps"
+              value={addExForm.reps}
+              onChange={(e) => setAddExForm({ ...addExForm, reps: e.target.value })}
+            />
+            <Input
+              type="number"
+              step="0.5"
+              placeholder="Peso (kg)"
+              value={addExForm.weight_kg}
+              onChange={(e) => setAddExForm({ ...addExForm, weight_kg: e.target.value })}
+            />
+            <Input
+              type="number"
+              placeholder="Descanso (s)"
+              value={addExForm.rest_seconds}
+              onChange={(e) => setAddExForm({ ...addExForm, rest_seconds: e.target.value })}
+            />
+          </div>
+          <Input
+            placeholder="Notas del entrenador (opcional)"
+            value={addExForm.notes}
+            onChange={(e) => setAddExForm({ ...addExForm, notes: e.target.value })}
+          />
+          <div className="flex justify-end gap-2 pt-2">
+            <Button type="button" variant="outline" onClick={() => setAddExRoutine(null)}>
+              Cancelar
+            </Button>
+            <Button type="submit" disabled={addExerciseMutation.isPending}>
+              Guardar Ejercicio
+            </Button>
           </div>
         </form>
       </Modal>

@@ -3,6 +3,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   Activity,
   AlertTriangle,
+  CheckCircle2,
+  ClipboardCheck,
   Dumbbell,
   Plus,
   Printer,
@@ -15,9 +17,11 @@ import { toast } from 'sonner'
 import { useAuth } from '@/contexts/AuthContext'
 import { printDocumentHTML } from '@/lib/export'
 import { supabase } from '@/lib/supabase'
+import { formatDateTime } from '@/lib/utils'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { Modal } from '@/components/ui/modal'
 
 type DetectedCategory =
   | 'TERCERA_EDAD'
@@ -185,6 +189,18 @@ export function SeccionFitPage() {
   const [routineNotes, setRoutineNotes] = useState('')
   const [exercises, setExercises] = useState<ExerciseDraft[]>([])
 
+  // Add exercise to an EXISTING saved routine
+  const [addExRoutine, setAddExRoutine] = useState<any | null>(null)
+  const [newExForm, setNewExForm] = useState<ExerciseDraft>({
+    day_of_week: 'Lunes',
+    exercise_name: '',
+    sets: 3,
+    reps: '12',
+    weight_kg: '',
+    rest_seconds: 60,
+    notes: '',
+  })
+
   const { data: clients = [] } = useQuery({
     queryKey: ['fit-clients', activeGym?.id],
     enabled: Boolean(supabase && activeGym?.id),
@@ -252,6 +268,24 @@ export function SeccionFitPage() {
     },
   })
 
+  // Monitoreo de ejercicios completados por este cliente (últimos 14 días)
+  const { data: exerciseCompletions = [] } = useQuery({
+    queryKey: ['client-exercise-completions', selectedClientId],
+    enabled: Boolean(supabase && selectedClientId),
+    queryFn: async () => {
+      const since = new Date()
+      since.setDate(since.getDate() - 14)
+      const { data } = await supabase!
+        .from('exercise_completions')
+        .select('id, routine_exercise_id, completed_date, completed_at, routine_exercises(exercise_name, day_of_week, sets, reps, weight_kg), routines(name)')
+        .eq('client_id', selectedClientId)
+        .gte('completed_date', since.toISOString().slice(0, 10))
+        .order('completed_at', { ascending: false })
+      return data ?? []
+    },
+    refetchInterval: 30_000,
+  })
+
   // Sincronizar estado local al cambiar de cliente
   useEffect(() => {
     if (!selectedClient) return
@@ -313,15 +347,18 @@ export function SeccionFitPage() {
   const saveRoutineMutation = useMutation({
     mutationFn: async () => {
       if (!supabase || !activeGym?.id || !selectedClientId) throw new Error('Selecciona un cliente')
-      if (!routineName.trim()) throw new Error('Ingresa un nombre para la rutina')
-      if (exercises.length === 0) throw new Error('Agrega al menos un ejercicio')
+      const finalName = routineName.trim() || `Rutina ${selectedClient?.first_name || 'Personalizada'}`
+      const validExercises = exercises.filter((ex) => ex.exercise_name.trim().length > 0)
+      if (validExercises.length === 0) {
+        throw new Error('Escribe el nombre de al menos un ejercicio antes de guardar')
+      }
 
       const { data: created, error } = await supabase
         .from('routines')
         .insert({
           gym_id: activeGym.id,
           client_id: selectedClientId,
-          name: routineName.trim(),
+          name: finalName,
           goal: routineGoal.trim() || primaryGoal,
           notes: routineNotes.trim() || null,
           intensity_level: detected.category,
@@ -331,7 +368,7 @@ export function SeccionFitPage() {
         .single()
       if (error) throw new Error(error.message)
 
-      const rows = exercises.map((ex, idx) => ({
+      const rows = validExercises.map((ex, idx) => ({
         routine_id: created.id,
         day_of_week: ex.day_of_week,
         exercise_name: ex.exercise_name.trim(),
@@ -352,6 +389,54 @@ export function SeccionFitPage() {
       setRoutineGoal('')
       setRoutineNotes('')
       setExercises([])
+    },
+    onError: (err: Error) => toast.error(err.message),
+  })
+
+  const addExerciseToExistingMutation = useMutation({
+    mutationFn: async () => {
+      if (!supabase || !addExRoutine) throw new Error('Rutina no seleccionada')
+      if (!newExForm.exercise_name.trim()) throw new Error('Escribe el nombre del ejercicio')
+      const currentCount = (addExRoutine.routine_exercises ?? []).length
+      const { error } = await supabase.from('routine_exercises').insert({
+        routine_id: addExRoutine.id,
+        day_of_week: newExForm.day_of_week,
+        exercise_name: newExForm.exercise_name.trim(),
+        sets: Number(newExForm.sets || 3),
+        reps: newExForm.reps || '12',
+        weight_kg: newExForm.weight_kg ? Number(newExForm.weight_kg) : null,
+        rest_seconds: Number(newExForm.rest_seconds || 60),
+        order_index: currentCount,
+        notes: newExForm.notes.trim() || null,
+      })
+      if (error) throw new Error(error.message)
+    },
+    onSuccess: () => {
+      toast.success('Ejercicio agregado a la rutina')
+      queryClient.invalidateQueries({ queryKey: ['client-fit-routines', selectedClientId] })
+      setAddExRoutine(null)
+      setNewExForm({
+        day_of_week: 'Lunes',
+        exercise_name: '',
+        sets: 3,
+        reps: '12',
+        weight_kg: '',
+        rest_seconds: 60,
+        notes: '',
+      })
+    },
+    onError: (err: Error) => toast.error(err.message),
+  })
+
+  const deleteSingleExerciseMutation = useMutation({
+    mutationFn: async (exerciseId: string) => {
+      if (!supabase) return
+      const { error } = await supabase.from('routine_exercises').delete().eq('id', exerciseId)
+      if (error) throw new Error(error.message)
+    },
+    onSuccess: () => {
+      toast.success('Ejercicio eliminado')
+      queryClient.invalidateQueries({ queryKey: ['client-fit-routines', selectedClientId] })
     },
     onError: (err: Error) => toast.error(err.message),
   })
@@ -377,6 +462,9 @@ export function SeccionFitPage() {
   }
 
   const addEmptyExercise = () => {
+    if (!routineName.trim() && selectedClient) {
+      setRoutineName(`Rutina ${selectedClient.first_name}`)
+    }
     setExercises((prev) => [
       ...prev,
       {
@@ -390,6 +478,17 @@ export function SeccionFitPage() {
       },
     ])
   }
+
+  const todayIso = new Date().toISOString().slice(0, 10)
+  const completedTodayIds = useMemo(
+    () =>
+      new Set(
+        (exerciseCompletions as any[])
+          .filter((ec) => ec.completed_date === todayIso)
+          .map((ec) => ec.routine_exercise_id),
+      ),
+    [exerciseCompletions, todayIso],
+  )
 
   const printRoutine = (r: any) => {
     const rowsHtml = (r.routine_exercises ?? [])
@@ -738,7 +837,7 @@ export function SeccionFitPage() {
                 <div className="flex justify-end">
                   <Button
                     size="sm"
-                    disabled={saveRoutineMutation.isPending || exercises.length === 0 || !routineName.trim()}
+                    disabled={saveRoutineMutation.isPending || exercises.length === 0}
                     onClick={() => saveRoutineMutation.mutate()}
                   >
                     Guardar Rutina para {selectedClient.first_name}
@@ -761,7 +860,7 @@ export function SeccionFitPage() {
                   ) : (
                     (clientRoutines as any[]).map((r) => (
                       <div key={r.id} className="pt-3 first:pt-0 text-xs">
-                        <div className="flex items-start justify-between gap-2">
+                        <div className="flex flex-wrap items-start justify-between gap-2">
                           <div>
                             <div className="flex items-center gap-2">
                               <p className="text-sm font-semibold">{r.name}</p>
@@ -773,7 +872,26 @@ export function SeccionFitPage() {
                             </div>
                             <p className="text-muted-foreground">{r.goal || 'General'}</p>
                           </div>
-                          <div className="flex items-center gap-1">
+                          <div className="flex flex-wrap items-center gap-1">
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              onClick={() => {
+                                setAddExRoutine(r)
+                                setNewExForm({
+                                  day_of_week: 'Lunes',
+                                  exercise_name: '',
+                                  sets: 3,
+                                  reps: '12',
+                                  weight_kg: '',
+                                  rest_seconds: detected.category === 'TERCERA_EDAD' ? 90 : 60,
+                                  notes: '',
+                                })
+                              }}
+                            >
+                              <Plus className="h-3.5 w-3.5" />
+                              Agregar Ejercicio
+                            </Button>
                             <Button
                               variant="outline"
                               size="sm"
@@ -785,6 +903,7 @@ export function SeccionFitPage() {
                             <Button
                               variant="ghost"
                               size="icon"
+                              title="Eliminar rutina completa"
                               onClick={() => deleteRoutineMutation.mutate(r.id)}
                             >
                               <Trash2 className="h-3.5 w-3.5 text-destructive" />
@@ -792,20 +911,88 @@ export function SeccionFitPage() {
                           </div>
                         </div>
                         <div className="mt-2 divide-y divide-border rounded border border-border bg-muted/20 px-3">
-                          {(r.routine_exercises ?? []).map((ex: any) => (
-                            <div key={ex.id} className="flex items-center justify-between py-1.5">
-                              <span>
-                                <strong>{ex.day_of_week}:</strong> {ex.exercise_name}
-                              </span>
-                              <span className="tabular-nums text-muted-foreground">
-                                {ex.sets}×{ex.reps} · {ex.weight_kg ? `${ex.weight_kg} kg` : 'Libre'} ·{' '}
-                                {ex.rest_seconds}s
-                              </span>
-                            </div>
-                          ))}
+                          {(r.routine_exercises ?? []).map((ex: any) => {
+                            const doneToday = completedTodayIds.has(ex.id)
+                            return (
+                              <div key={ex.id} className="flex items-center justify-between gap-2 py-2">
+                                <div className="flex items-center gap-2 min-w-0">
+                                  {doneToday && (
+                                    <CheckCircle2
+                                      className="h-3.5 w-3.5 shrink-0 text-emerald-600"
+                                      aria-label="Completado hoy"
+                                    />
+                                  )}
+                                  <span className="truncate">
+                                    <strong>{ex.day_of_week}:</strong> {ex.exercise_name}
+                                  </span>
+                                </div>
+                                <div className="flex shrink-0 items-center gap-2">
+                                  <span className="tabular-nums text-muted-foreground">
+                                    {ex.sets}×{ex.reps} · {ex.weight_kg ? `${ex.weight_kg} kg` : 'Libre'} ·{' '}
+                                    {ex.rest_seconds}s
+                                  </span>
+                                  <button
+                                    type="button"
+                                    title="Quitar ejercicio"
+                                    onClick={() => deleteSingleExerciseMutation.mutate(ex.id)}
+                                    className="rounded p-1 text-muted-foreground hover:text-destructive cursor-pointer"
+                                  >
+                                    <Trash2 className="h-3 w-3" />
+                                  </button>
+                                </div>
+                              </div>
+                            )
+                          })}
                         </div>
                       </div>
                     ))
+                  )}
+                </div>
+              </div>
+
+              {/* Exercise Completion Monitoring Panel */}
+              <div className="rounded-md border border-border bg-card">
+                <div className="flex items-center justify-between border-b border-border px-5 py-3">
+                  <div className="flex items-center gap-2">
+                    <ClipboardCheck className="h-4 w-4 text-foreground" />
+                    <h3 className="text-sm font-semibold">
+                      Monitoreo de Ejercicios (Últimos 14 días)
+                    </h3>
+                  </div>
+                  <Badge variant="default">
+                    Hoy: {completedTodayIds.size} completado(s)
+                  </Badge>
+                </div>
+                <div className="p-5 text-xs">
+                  {(exerciseCompletions as any[]).length === 0 ? (
+                    <p className="py-4 text-center text-muted-foreground">
+                      El cliente aún no ha marcado ejercicios completados desde su Portal de Clientes.
+                    </p>
+                  ) : (
+                    <div className="divide-y divide-border">
+                      {(exerciseCompletions as any[]).slice(0, 25).map((ec) => (
+                        <div key={ec.id} className="flex flex-wrap items-center justify-between gap-2 py-2.5">
+                          <div className="flex items-center gap-2">
+                            <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
+                            <div>
+                              <p className="font-medium text-foreground">
+                                {ec.routine_exercises?.exercise_name || 'Ejercicio'}
+                              </p>
+                              <p className="text-[11px] text-muted-foreground">
+                                {ec.routines?.name || 'Rutina'} · {ec.routine_exercises?.sets}×
+                                {ec.routine_exercises?.reps}
+                                {ec.routine_exercises?.weight_kg
+                                  ? ` · ${ec.routine_exercises.weight_kg} kg`
+                                  : ''}
+                              </p>
+                            </div>
+                          </div>
+                          <span className="text-[11px] text-muted-foreground tabular-nums">
+                            {formatDateTime(ec.completed_at)}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
                   )}
                 </div>
               </div>
@@ -813,6 +1000,104 @@ export function SeccionFitPage() {
           )}
         </div>
       </div>
+
+      {/* Modal: Agregar Ejercicio a Rutina Existente */}
+      <Modal
+        open={Boolean(addExRoutine)}
+        onClose={() => setAddExRoutine(null)}
+        title={`Agregar Ejercicio a: ${addExRoutine?.name || ''}`}
+        maxWidth="md"
+      >
+        <form
+          onSubmit={(e) => {
+            e.preventDefault()
+            addExerciseToExistingMutation.mutate()
+          }}
+          className="space-y-3 text-xs"
+        >
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div className="space-y-1">
+              <label className="font-medium">Día de la semana</label>
+              <select
+                value={newExForm.day_of_week}
+                onChange={(e) => setNewExForm({ ...newExForm, day_of_week: e.target.value })}
+                className="h-10 w-full rounded border border-input bg-card px-3 text-xs"
+              >
+                {DAYS.map((d) => (
+                  <option key={d} value={d}>
+                    {d}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="space-y-1">
+              <label className="font-medium">Nombre del ejercicio *</label>
+              <Input
+                value={newExForm.exercise_name}
+                onChange={(e) => setNewExForm({ ...newExForm, exercise_name: e.target.value })}
+                placeholder="Ej. Sentadilla con barra"
+                required
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+            <div className="space-y-1">
+              <label className="font-medium">Series</label>
+              <Input
+                type="number"
+                min="1"
+                value={newExForm.sets}
+                onChange={(e) => setNewExForm({ ...newExForm, sets: Number(e.target.value) })}
+              />
+            </div>
+            <div className="space-y-1">
+              <label className="font-medium">Repeticiones</label>
+              <Input
+                value={newExForm.reps}
+                onChange={(e) => setNewExForm({ ...newExForm, reps: e.target.value })}
+              />
+            </div>
+            <div className="space-y-1">
+              <label className="font-medium">Peso (kg)</label>
+              <Input
+                type="number"
+                step="0.5"
+                value={newExForm.weight_kg}
+                onChange={(e) => setNewExForm({ ...newExForm, weight_kg: e.target.value })}
+              />
+            </div>
+            <div className="space-y-1">
+              <label className="font-medium">Descanso (s)</label>
+              <Input
+                type="number"
+                value={newExForm.rest_seconds}
+                onChange={(e) =>
+                  setNewExForm({ ...newExForm, rest_seconds: Number(e.target.value) })
+                }
+              />
+            </div>
+          </div>
+
+          <div className="space-y-1">
+            <label className="font-medium">Observaciones (opcional)</label>
+            <Input
+              value={newExForm.notes}
+              onChange={(e) => setNewExForm({ ...newExForm, notes: e.target.value })}
+              placeholder="Ej. Controlar la bajada 3 segundos"
+            />
+          </div>
+
+          <div className="flex justify-end gap-2 border-t border-border pt-3">
+            <Button type="button" variant="outline" onClick={() => setAddExRoutine(null)}>
+              Cancelar
+            </Button>
+            <Button type="submit" disabled={addExerciseToExistingMutation.isPending}>
+              {addExerciseToExistingMutation.isPending ? 'Agregando...' : 'Guardar Ejercicio'}
+            </Button>
+          </div>
+        </form>
+      </Modal>
     </div>
   )
 }

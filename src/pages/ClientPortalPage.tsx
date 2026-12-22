@@ -30,6 +30,7 @@ interface PortalGym {
 
 interface PortalExercise {
   id: string
+  routine_id?: string
   day_of_week: string
   exercise_name: string
   sets: number
@@ -52,10 +53,13 @@ interface PortalRoutine {
 interface PortalData {
   found: boolean
   authenticated?: boolean
+  session_token?: string | null
+  gym_id?: string
   needs_password?: boolean
   error?: string
   today?: string
   entries_this_month?: number
+  completed_exercise_ids_today?: string[]
   client?: {
     id: string
     access_code: string
@@ -131,6 +135,8 @@ export function ClientPortalPage() {
   const [confirmPassword, setConfirmPassword] = useState('')
   const [showPassword, setShowPassword] = useState(false)
   const [loading, setLoading] = useState(false)
+  const [restoringSession, setRestoringSession] = useState(true)
+  const [sessionToken, setSessionToken] = useState<string | null>(null)
   const [portal, setPortal] = useState<PortalData | null>(null)
 
   const todayDayName = useMemo(() => getTodaySpanishDay(), [])
@@ -156,37 +162,53 @@ export function ClientPortalPage() {
     return () => clearInterval(id)
   }, [timerSeconds])
 
-  // Load gyms
+  // Load gyms & resume persistent session token on page load / refresh
   useEffect(() => {
-    if (!supabase) return
-    supabase.rpc('get_kiosk_gyms').then(({ data }) => {
-      if (!data) return
-      const list = data as PortalGym[]
-      setGyms(list)
-      const savedGym = window.localStorage.getItem('ensing-fit-portal-gym')
-      const gymId =
-        list.find((g) => g.id === activeGym?.id)?.id ??
-        list.find((g) => g.id === savedGym)?.id ??
-        list[0]?.id ??
-        ''
-      setSelectedGymId(gymId)
-
-      const savedId = window.localStorage.getItem('ensing-fit-portal-last-user')
-      if (savedId) setIdentifier(savedId)
-    })
-  }, [activeGym?.id])
-
-  // Load today's completed checklist from localStorage
-  useEffect(() => {
-    if (!portal?.client?.id) return
-    const storageKey = `ensing-fit-done-${portal.client.id}-${portal.today || new Date().toISOString().slice(0, 10)}`
-    try {
-      const raw = window.localStorage.getItem(storageKey)
-      setCompletedIds(raw ? JSON.parse(raw) : [])
-    } catch {
-      setCompletedIds([])
+    if (!supabase) {
+      setRestoringSession(false)
+      return
     }
-  }, [portal?.client?.id, portal?.today])
+
+    const init = async () => {
+      try {
+        const { data } = await supabase!.rpc('get_kiosk_gyms')
+        if (data) {
+          const list = data as PortalGym[]
+          setGyms(list)
+          const savedGym = window.localStorage.getItem('ensing-fit-portal-gym')
+          const gymId =
+            list.find((g) => g.id === activeGym?.id)?.id ??
+            list.find((g) => g.id === savedGym)?.id ??
+            list[0]?.id ??
+            ''
+          setSelectedGymId(gymId)
+        }
+
+        const savedId = window.localStorage.getItem('ensing-fit-portal-last-user')
+        if (savedId) setIdentifier(savedId)
+
+        const savedToken = window.localStorage.getItem('ensing-fit-portal-token')
+        if (savedToken) {
+          const { data: resumed, error } = await supabase!.rpc('resume_client_portal_session', {
+            p_session_token: savedToken,
+          })
+          if (!error && resumed?.authenticated) {
+            const res = resumed as PortalData
+            setSessionToken(savedToken)
+            setPortal(res)
+            setCompletedIds(res.completed_exercise_ids_today ?? [])
+            if (res.gym_id) setSelectedGymId(res.gym_id)
+          } else {
+            window.localStorage.removeItem('ensing-fit-portal-token')
+          }
+        }
+      } finally {
+        setRestoringSession(false)
+      }
+    }
+
+    init()
+  }, [activeGym?.id])
 
   // Step 1: Verify if client exists and whether they already have a password
   const handleIdentify = async (e: React.FormEvent) => {
@@ -249,6 +271,11 @@ export function ClientPortalPage() {
       toast.success('Contraseña creada correctamente')
       window.localStorage.setItem('ensing-fit-portal-gym', selectedGymId)
       window.localStorage.setItem('ensing-fit-portal-last-user', identifier.trim().toUpperCase())
+      if (res.session_token) {
+        window.localStorage.setItem('ensing-fit-portal-token', res.session_token)
+        setSessionToken(res.session_token)
+      }
+      setCompletedIds(res.completed_exercise_ids_today ?? [])
       setPortal(res)
     } finally {
       setLoading(false)
@@ -282,6 +309,11 @@ export function ClientPortalPage() {
       }
       window.localStorage.setItem('ensing-fit-portal-gym', selectedGymId)
       window.localStorage.setItem('ensing-fit-portal-last-user', identifier.trim().toUpperCase())
+      if (res.session_token) {
+        window.localStorage.setItem('ensing-fit-portal-token', res.session_token)
+        setSessionToken(res.session_token)
+      }
+      setCompletedIds(res.completed_exercise_ids_today ?? [])
       setPortal(res)
     } finally {
       setLoading(false)
@@ -289,21 +321,31 @@ export function ClientPortalPage() {
   }
 
   const refreshPortal = async () => {
-    if (!supabase || !selectedGymId || !identifier.trim() || !password) return
+    const token = sessionToken || window.localStorage.getItem('ensing-fit-portal-token')
+    if (!supabase || !token) return
     setLoading(true)
     try {
-      const { data } = await supabase.rpc('login_client_portal', {
-        p_gym_id: selectedGymId,
-        p_identifier: identifier.trim(),
-        p_password: password,
+      const { data } = await supabase.rpc('resume_client_portal_session', {
+        p_session_token: token,
       })
-      if (data?.authenticated) setPortal(data as PortalData)
+      if (data?.authenticated) {
+        const res = data as PortalData
+        setPortal(res)
+        setCompletedIds(res.completed_exercise_ids_today ?? [])
+        toast.success('Rutina actualizada')
+      }
     } finally {
       setLoading(false)
     }
   }
 
-  const handleLogoutClient = () => {
+  const handleLogoutClient = async () => {
+    const token = sessionToken || window.localStorage.getItem('ensing-fit-portal-token')
+    if (supabase && token) {
+      await supabase.rpc('logout_client_portal', { p_session_token: token })
+    }
+    window.localStorage.removeItem('ensing-fit-portal-token')
+    setSessionToken(null)
     setPortal(null)
     setPassword('')
     setConfirmPassword('')
@@ -312,23 +354,38 @@ export function ClientPortalPage() {
     setTimerSeconds(0)
   }
 
-  const toggleExerciseDone = (exerciseId: string) => {
-    if (!portal?.client?.id) return
-    const storageKey = `ensing-fit-done-${portal.client.id}-${portal.today || new Date().toISOString().slice(0, 10)}`
-    setCompletedIds((prev) => {
-      const next = prev.includes(exerciseId)
-        ? prev.filter((id) => id !== exerciseId)
-        : [...prev, exerciseId]
-      window.localStorage.setItem(storageKey, JSON.stringify(next))
-      return next
+  const toggleExerciseDone = async (routineId: string, exerciseId: string) => {
+    const token = sessionToken || window.localStorage.getItem('ensing-fit-portal-token')
+    // Actualización optimista inmediata
+    const wasDone = completedIds.includes(exerciseId)
+    setCompletedIds((prev) =>
+      wasDone ? prev.filter((id) => id !== exerciseId) : [...prev, exerciseId],
+    )
+
+    if (!supabase || !token) return
+    const { error } = await supabase.rpc('toggle_client_exercise_completion', {
+      p_session_token: token,
+      p_routine_id: routineId,
+      p_routine_exercise_id: exerciseId,
     })
+    if (error) {
+      // Revertir si falla
+      setCompletedIds((prev) =>
+        wasDone ? [...prev, exerciseId] : prev.filter((id) => id !== exerciseId),
+      )
+      toast.error('No se pudo guardar el avance', { description: error.message })
+    }
   }
 
   const allExercises = useMemo(() => {
-    const list: (PortalExercise & { routineName: string; trainerName: string | null })[] = []
+    const list: (PortalExercise & {
+      routineId: string
+      routineName: string
+      trainerName: string | null
+    })[] = []
     for (const r of portal?.routines ?? []) {
       for (const ex of r.exercises ?? []) {
-        list.push({ ...ex, routineName: r.name, trainerName: r.trainer_name })
+        list.push({ ...ex, routineId: r.id, routineName: r.name, trainerName: r.trainer_name })
       }
     }
     return list
@@ -404,7 +461,12 @@ export function ClientPortalPage() {
 
       {/* Main */}
       <main className="mx-auto flex w-full max-w-4xl flex-1 flex-col px-4 py-5 pb-[max(2rem,env(safe-area-inset-bottom))]">
-        {!portal?.client ? (
+        {restoringSession ? (
+          <div className="my-auto flex flex-col items-center justify-center gap-3 py-16">
+            <div className="h-6 w-6 animate-spin rounded-full border-2 border-foreground border-t-transparent" />
+            <p className="text-xs text-muted-foreground">Cargando tu rutina...</p>
+          </div>
+        ) : !portal?.client ? (
           /* Client Login / First-Time Password Creation Card */
           <div className="my-auto mx-auto w-full max-w-sm rounded-md border border-border bg-card p-7 shadow-sm">
             <div className="mb-6 text-center">
@@ -764,7 +826,7 @@ export function ClientPortalPage() {
                     >
                       <button
                         type="button"
-                        onClick={() => toggleExerciseDone(ex.id)}
+                        onClick={() => toggleExerciseDone(ex.routineId, ex.id)}
                         className="flex flex-1 items-start gap-3 text-left cursor-pointer"
                       >
                         {isDone ? (
