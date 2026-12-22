@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Fingerprint, Plus, ScanLine, ShieldCheck, ShieldOff, Wifi } from 'lucide-react'
+import { Fingerprint, Plus, ScanFace, ScanLine, ShieldCheck, ShieldOff, Wifi } from 'lucide-react'
 import { toast } from 'sonner'
 import { useAuth } from '@/contexts/AuthContext'
 import { supabase } from '@/lib/supabase'
@@ -56,6 +56,8 @@ export function AccessControlPage() {
   })
 
   const [credModal, setCredModal] = useState(false)
+  const [tabletFaceModal, setTabletFaceModal] = useState(false)
+  const [tabletFaceClientId, setTabletFaceClientId] = useState('')
   const [credForm, setCredForm] = useState({
     client_id: '',
     device_id: '',
@@ -273,6 +275,26 @@ export function AccessControlPage() {
     onError: (err: Error) => toast.error(err.message),
   })
 
+  const requestTabletFaceMutation = useMutation({
+    mutationFn: async (clientId: string) => {
+      if (!supabase) throw new Error('Sesión no activa')
+      if (!clientId) throw new Error('Selecciona un cliente')
+      const { error } = await supabase.rpc('request_tablet_face_enrollment', {
+        p_client_id: clientId,
+      })
+      if (error) throw new Error(error.message)
+    },
+    onSuccess: () => {
+      toast.success('Cámara activada en la Tablet', {
+        description:
+          'La Pantalla de Registro abrió automáticamente la cámara para capturar el rostro del cliente.',
+      })
+      setTabletFaceModal(false)
+      setTabletFaceClientId('')
+    },
+    onError: (err: Error) => toast.error(err.message),
+  })
+
   const enrollCredentialMutation = useMutation({
     mutationFn: async () => {
       if (!supabase || !activeGym?.id || !user?.id) throw new Error('Sesión no activa')
@@ -323,6 +345,10 @@ export function AccessControlPage() {
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          <Button size="sm" onClick={() => setTabletFaceModal(true)}>
+            <ScanFace className="h-3.5 w-3.5" />
+            Registrar Facial en Tablet
+          </Button>
           <Link to="/pantalla-registro">
             <Button variant="outline" size="sm">
               <ScanLine className="h-3.5 w-3.5" />
@@ -342,9 +368,9 @@ export function AccessControlPage() {
             <Fingerprint className="h-3.5 w-3.5" />
             Enrolar Credencial
           </Button>
-          <Button size="sm" onClick={() => setDeviceModal(true)}>
+          <Button variant="outline" size="sm" onClick={() => setDeviceModal(true)}>
             <Plus className="h-3.5 w-3.5" />
-            Nuevo Dispositivo
+            Dispositivo
           </Button>
         </div>
       </div>
@@ -727,6 +753,48 @@ export function AccessControlPage() {
               Cancelar
             </Button>
             <Button type="submit">Guardar Credencial</Button>
+          </div>
+        </form>
+      </Modal>
+      {/* Remote Tablet Facial Enrollment Modal */}
+      <Modal
+        open={tabletFaceModal}
+        onClose={() => setTabletFaceModal(false)}
+        title="Registrar Facial en Tablet"
+        description="Al confirmar, la cámara se abrirá automáticamente en la Pantalla de Registro de tu tablet para capturar el rostro del cliente."
+        maxWidth="md"
+      >
+        <form
+          onSubmit={(e) => {
+            e.preventDefault()
+            requestTabletFaceMutation.mutate(tabletFaceClientId)
+          }}
+          className="space-y-4 text-xs"
+        >
+          <div className="space-y-1">
+            <label className="font-medium">Cliente a registrar *</label>
+            <select
+              value={tabletFaceClientId}
+              onChange={(e) => setTabletFaceClientId(e.target.value)}
+              required
+              className="h-10 w-full rounded border border-input bg-card px-3 text-xs"
+            >
+              <option value="">Seleccionar cliente...</option>
+              {(clients as any[]).map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.first_name} {c.last_name} ({c.document_id})
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="flex justify-end gap-2 border-t border-border pt-3">
+            <Button type="button" variant="outline" onClick={() => setTabletFaceModal(false)}>
+              Cancelar
+            </Button>
+            <Button type="submit" disabled={requestTabletFaceMutation.isPending}>
+              <ScanFace className="h-3.5 w-3.5" />
+              {requestTabletFaceMutation.isPending ? 'Enviando...' : 'Activar Cámara en Tablet'}
+            </Button>
           </div>
         </form>
       </Modal>

@@ -6,8 +6,12 @@ import {
   Edit3,
   Eye,
   FileUp,
+  KeyRound,
   Plus,
+  RefreshCw,
+  ScanFace,
   Search,
+  Trash2,
   Upload,
   UserCheck,
   UserX,
@@ -77,6 +81,7 @@ export function ClientsPage() {
   const [detailClient, setDetailClient] = useState<ClientRow | null>(null)
   const [detailTab, setDetailTab] = useState<'memberships' | 'payments' | 'access' | 'docs'>('memberships')
   const [uploadingDoc, setUploadingDoc] = useState(false)
+  const [deleteTarget, setDeleteTarget] = useState<ClientRow | null>(null)
 
   const { data: clients = [], isLoading } = useQuery<ClientRow[]>({
     queryKey: ['clients', activeGym?.id, search, statusFilter],
@@ -229,6 +234,78 @@ export function ClientsPage() {
     onError: (err: Error) => toast.error(err.message),
   })
 
+  const generateMissingCodesMutation = useMutation({
+    mutationFn: async () => {
+      if (!supabase || !activeGym?.id) throw new Error('Sesión no activa')
+      const { data, error } = await supabase.rpc('generate_missing_client_codes', {
+        p_gym_id: activeGym.id,
+      })
+      if (error) throw new Error(error.message)
+      return Number(data ?? 0)
+    },
+    onSuccess: (count) => {
+      if (count > 0) {
+        toast.success(`Se generaron ${count} código(s) nuevo(s)`)
+      } else {
+        toast.info('Todos los clientes ya tienen código asignado')
+      }
+      queryClient.invalidateQueries({ queryKey: ['clients'] })
+    },
+    onError: (err: Error) => toast.error(err.message),
+  })
+
+  const regenerateOneCodeMutation = useMutation({
+    mutationFn: async (client: ClientRow) => {
+      if (!supabase || !activeGym?.id) throw new Error('Sesión no activa')
+      const newCode = String(Math.floor(100000 + Math.random() * 900000))
+      const { error } = await supabase
+        .from('clients')
+        .update({ access_code: newCode })
+        .eq('id', client.id)
+      if (error) throw new Error(error.message)
+      return newCode
+    },
+    onSuccess: (newCode) => {
+      toast.success(`Código generado: ${newCode}`)
+      queryClient.invalidateQueries({ queryKey: ['clients'] })
+    },
+    onError: (err: Error) => toast.error(err.message),
+  })
+
+  const requestTabletFaceMutation = useMutation({
+    mutationFn: async (client: ClientRow) => {
+      if (!supabase) throw new Error('Sesión no activa')
+      const { error } = await supabase.rpc('request_tablet_face_enrollment', {
+        p_client_id: client.id,
+      })
+      if (error) throw new Error(error.message)
+      return client
+    },
+    onSuccess: (client) => {
+      toast.success(`Cámara activada en Tablet para ${client.first_name} ${client.last_name}`, {
+        description: 'La Pantalla de Registro ya está lista para capturar su rostro.',
+      })
+    },
+    onError: (err: Error) => toast.error(err.message),
+  })
+
+  const deleteClientMutation = useMutation({
+    mutationFn: async (clientId: string) => {
+      if (!supabase) throw new Error('Sesión no activa')
+      const { error } = await supabase.rpc('delete_client_safely', {
+        p_client_id: clientId,
+      })
+      if (error) throw new Error(error.message)
+    },
+    onSuccess: () => {
+      toast.success('Cliente eliminado correctamente')
+      queryClient.invalidateQueries({ queryKey: ['clients'] })
+      queryClient.invalidateQueries({ queryKey: ['dashboard-metrics'] })
+      setDeleteTarget(null)
+    },
+    onError: (err: Error) => toast.error(err.message),
+  })
+
   const handleUploadDocument = async (file: File) => {
     if (!supabase || !activeGym?.id || !detailClient) return
     setUploadingDoc(true)
@@ -327,7 +404,16 @@ export function ClientsPage() {
             Directorio de socios, expedientes, consentimiento biométrico e historial.
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => generateMissingCodesMutation.mutate()}
+            disabled={generateMissingCodesMutation.isPending}
+          >
+            <KeyRound className="h-3.5 w-3.5" />
+            Generar Códigos Faltantes
+          </Button>
           <Button variant="outline" size="sm" onClick={handleExport}>
             <Download className="h-3.5 w-3.5" />
             Exportar Excel
@@ -406,18 +492,39 @@ export function ClientsPage() {
                 paginated.map((c) => (
                   <tr key={c.id} className="hover:bg-muted/30">
                     <td className="px-4 py-3">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          navigator.clipboard.writeText(c.access_code || '')
-                          toast.success(`Código ${c.access_code} copiado`)
-                        }}
-                        title="Copiar código especial"
-                        className="inline-flex items-center gap-1.5 rounded border border-border bg-secondary px-2 py-0.5 font-mono text-xs font-semibold text-foreground hover:bg-accent cursor-pointer"
-                      >
-                        {c.access_code || '—'}
-                        <Copy className="h-3 w-3 text-muted-foreground" />
-                      </button>
+                      {c.access_code ? (
+                        <div className="inline-flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              navigator.clipboard.writeText(c.access_code || '')
+                              toast.success(`Código ${c.access_code} copiado`)
+                            }}
+                            title="Copiar código especial"
+                            className="inline-flex items-center gap-1.5 rounded border border-border bg-secondary px-2 py-0.5 font-mono text-xs font-semibold text-foreground hover:bg-accent cursor-pointer"
+                          >
+                            {c.access_code}
+                            <Copy className="h-3 w-3 text-muted-foreground" />
+                          </button>
+                          <button
+                            type="button"
+                            title="Regenerar código"
+                            onClick={() => regenerateOneCodeMutation.mutate(c)}
+                            className="rounded p-1 text-muted-foreground hover:bg-secondary hover:text-foreground cursor-pointer"
+                          >
+                            <RefreshCw className="h-3 w-3" />
+                          </button>
+                        </div>
+                      ) : (
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => regenerateOneCodeMutation.mutate(c)}
+                        >
+                          <KeyRound className="h-3 w-3" />
+                          Generar
+                        </Button>
+                      )}
                     </td>
                     <td className="px-4 py-3 font-mono text-xs">{c.document_id}</td>
                     <td className="px-4 py-3">
@@ -455,6 +562,14 @@ export function ClientsPage() {
                         <Button
                           variant="ghost"
                           size="icon"
+                          title="Registrar Facial en Tablet"
+                          onClick={() => requestTabletFaceMutation.mutate(c)}
+                        >
+                          <ScanFace className="h-3.5 w-3.5" />
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="icon"
                           title="Ver historial completo"
                           onClick={() => {
                             setDetailClient(c)
@@ -482,6 +597,14 @@ export function ClientsPage() {
                           ) : (
                             <UserCheck className="h-3.5 w-3.5" />
                           )}
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          title="Eliminar cliente"
+                          onClick={() => setDeleteTarget(c)}
+                        >
+                          <Trash2 className="h-3.5 w-3.5 text-destructive" />
                         </Button>
                       </div>
                     </td>
@@ -536,12 +659,29 @@ export function ClientsPage() {
           <div className="grid gap-3 sm:grid-cols-4">
             <div className="space-y-1">
               <label className="font-medium">Código especial (auto)</label>
-              <Input
-                value={form.access_code}
-                onChange={(e) => setForm({ ...form, access_code: e.target.value.toUpperCase() })}
-                placeholder="Automático 6 dígitos"
-                className="font-mono"
-              />
+              <div className="flex gap-1.5">
+                <Input
+                  value={form.access_code}
+                  onChange={(e) => setForm({ ...form, access_code: e.target.value.toUpperCase() })}
+                  placeholder="Automático 6 dígitos"
+                  className="font-mono"
+                />
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="icon"
+                  className="h-10 w-10 shrink-0"
+                  title="Generar código aleatorio"
+                  onClick={() =>
+                    setForm({
+                      ...form,
+                      access_code: String(Math.floor(100000 + Math.random() * 900000)),
+                    })
+                  }
+                >
+                  <RefreshCw className="h-3.5 w-3.5" />
+                </Button>
+              </div>
             </div>
             <div className="space-y-1">
               <label className="font-medium">Identificación / Cédula *</label>
@@ -867,6 +1007,38 @@ export function ClientsPage() {
                 )}
               </div>
             )}
+          </div>
+        )}
+      </Modal>
+      {/* Delete Confirmation Modal */}
+      <Modal
+        open={Boolean(deleteTarget)}
+        onClose={() => setDeleteTarget(null)}
+        title="Eliminar Cliente"
+        description="Esta acción eliminará el expediente del cliente y conservará el historial contable de pagos."
+        maxWidth="sm"
+      >
+        {deleteTarget && (
+          <div className="space-y-4 text-xs">
+            <p>
+              ¿Confirmas que deseas eliminar a{' '}
+              <strong>
+                {deleteTarget.first_name} {deleteTarget.last_name}
+              </strong>{' '}
+              (ID: <span className="font-mono">{deleteTarget.document_id}</span>)?
+            </p>
+            <div className="flex justify-end gap-2 border-t border-border pt-3">
+              <Button variant="outline" onClick={() => setDeleteTarget(null)}>
+                Cancelar
+              </Button>
+              <Button
+                variant="destructive"
+                disabled={deleteClientMutation.isPending}
+                onClick={() => deleteClientMutation.mutate(deleteTarget.id)}
+              >
+                {deleteClientMutation.isPending ? 'Eliminando...' : 'Eliminar Cliente'}
+              </Button>
+            </div>
           </div>
         )}
       </Modal>

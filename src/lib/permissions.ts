@@ -9,6 +9,7 @@ export type ModuleKey =
   | 'invoices'
   | 'staff'
   | 'routines'
+  | 'seccion_fit'
   | 'inventory'
   | 'attendance'
   | 'notifications'
@@ -35,6 +36,7 @@ export const ROLE_MODULE_ACCESS: Record<UserRole, ModuleKey[]> = {
     'invoices',
     'staff',
     'routines',
+    'seccion_fit',
     'inventory',
     'attendance',
     'notifications',
@@ -51,6 +53,7 @@ export const ROLE_MODULE_ACCESS: Record<UserRole, ModuleKey[]> = {
     'invoices',
     'staff',
     'routines',
+    'seccion_fit',
     'inventory',
     'attendance',
     'notifications',
@@ -75,7 +78,7 @@ export const ROLE_MODULE_ACCESS: Record<UserRole, ModuleKey[]> = {
     'inventory',
     'reports',
   ],
-  ENTRENADOR: ['dashboard', 'clients', 'routines', 'attendance'],
+  ENTRENADOR: ['dashboard', 'clients', 'routines', 'seccion_fit', 'attendance'],
   CONTADOR: ['dashboard', 'cash_register', 'invoices', 'reports'],
 }
 

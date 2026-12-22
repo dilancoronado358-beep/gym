@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import { Component, type ErrorInfo, type ReactNode } from 'react'
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { Toaster } from 'sonner'
@@ -20,6 +20,7 @@ import { MembershipsPage } from '@/pages/MembershipsPage'
 import { NotificationsPage } from '@/pages/NotificationsPage'
 import { ReportsPage } from '@/pages/ReportsPage'
 import { RoutinesPage } from '@/pages/RoutinesPage'
+import { SeccionFitPage } from '@/pages/SeccionFitPage'
 import { SettingsPage } from '@/pages/SettingsPage'
 import { SetupSupabasePage } from '@/pages/SetupSupabasePage'
 import { StaffPage } from '@/pages/StaffPage'
@@ -98,6 +99,7 @@ function AppRouter() {
         <Route path="/asistencia" element={<RoleRoute moduleKey="attendance"><AttendancePage /></RoleRoute>} />
         <Route path="/personal" element={<RoleRoute moduleKey="staff"><StaffPage /></RoleRoute>} />
         <Route path="/rutinas" element={<RoleRoute moduleKey="routines"><RoutinesPage /></RoleRoute>} />
+        <Route path="/seccion-fit" element={<RoleRoute moduleKey="seccion_fit"><SeccionFitPage /></RoleRoute>} />
         <Route path="/inventario" element={<RoleRoute moduleKey="inventory"><InventoryPage /></RoleRoute>} />
         <Route path="/facturacion" element={<RoleRoute moduleKey="invoices"><InvoicesPage /></RoleRoute>} />
         <Route path="/reportes" element={<RoleRoute moduleKey="reports"><ReportsPage /></RoleRoute>} />
@@ -110,18 +112,56 @@ function AppRouter() {
   )
 }
 
+class AppErrorBoundary extends Component<
+  { children: ReactNode },
+  { error: Error | null }
+> {
+  state = { error: null as Error | null }
+
+  static getDerivedStateFromError(error: Error) {
+    return { error }
+  }
+
+  componentDidCatch(error: Error, info: ErrorInfo) {
+    console.error('ENSING Fit UI Error:', error, info)
+  }
+
+  render() {
+    if (this.state.error) {
+      return (
+        <div className="flex min-h-screen items-center justify-center bg-background p-6 text-foreground">
+          <div className="max-w-md space-y-3 rounded-md border border-border bg-card p-6 text-xs">
+            <h2 className="text-sm font-semibold">Ocurrió un error al cargar la pantalla</h2>
+            <p className="font-mono text-destructive">{this.state.error.message}</p>
+            <button
+              type="button"
+              onClick={() => window.location.reload()}
+              className="rounded bg-primary px-4 py-2 text-xs font-semibold text-primary-foreground cursor-pointer"
+            >
+              Recargar sistema
+            </button>
+          </div>
+        </div>
+      )
+    }
+    return this.props.children
+  }
+}
+
 export function App() {
   return (
-    <QueryClientProvider client={queryClient}>
-      <ThemeProvider>
-        <AuthProvider>
-          <BrowserRouter>
-            <AppRouter />
-            <Toaster position="top-right" />
-          </BrowserRouter>
-        </AuthProvider>
-      </ThemeProvider>
-    </QueryClientProvider>
+    <AppErrorBoundary>
+      <QueryClientProvider client={queryClient}>
+        <ThemeProvider>
+          <AuthProvider>
+            <BrowserRouter>
+              <AppRouter />
+              <Toaster position="top-right" />
+            </BrowserRouter>
+          </AuthProvider>
+        </ThemeProvider>
+      </QueryClientProvider>
+    </AppErrorBoundary>
   )
 }
 

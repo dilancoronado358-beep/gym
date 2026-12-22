@@ -48,6 +48,7 @@ const PRIMARY_NAV: NavItem[] = [
   { key: 'dashboard', label: 'Dashboard', path: '/', icon: LayoutDashboard },
   { key: 'clients', label: 'Clientes', path: '/clientes', icon: Users },
   { key: 'memberships', label: 'Membresías', path: '/membresias', icon: CreditCard },
+  { key: 'seccion_fit', label: 'Sección Fit', path: '/seccion-fit', icon: Dumbbell },
   { key: 'cash_register', label: 'Caja', path: '/caja', icon: Wallet },
   { key: 'access', label: 'Accesos', path: '/accesos', icon: Fingerprint },
   { key: 'inventory', label: 'Inventario', path: '/inventario', icon: Package },

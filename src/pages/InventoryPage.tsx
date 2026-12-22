@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Plus, ShoppingCart, Trash2 } from 'lucide-react'
+import { Edit3, Plus, ShoppingCart, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
 import { useAuth } from '@/contexts/AuthContext'
 import { supabase } from '@/lib/supabase'
@@ -17,6 +17,7 @@ export function InventoryPage() {
 
   const [tab, setTab] = useState<'products' | 'pos' | 'suppliers'>('products')
   const [prodModal, setProdModal] = useState(false)
+  const [editingProduct, setEditingProduct] = useState<any | null>(null)
   const [supModal, setSupModal] = useState(false)
 
   const [prodForm, setProdForm] = useState({
@@ -91,7 +92,7 @@ export function InventoryPage() {
   const createProductMutation = useMutation({
     mutationFn: async () => {
       if (!supabase || !activeGym?.id) return
-      const { error } = await supabase.from('products').insert({
+      const payload = {
         gym_id: activeGym.id,
         barcode: prodForm.barcode.trim() || null,
         name: prodForm.name.trim(),
@@ -100,13 +101,20 @@ export function InventoryPage() {
         stock: Number(prodForm.stock || 0),
         min_stock: Number(prodForm.min_stock || 5),
         supplier_id: prodForm.supplier_id || null,
-      })
-      if (error) throw new Error(error.message)
+      }
+      if (editingProduct) {
+        const { error } = await supabase.from('products').update(payload).eq('id', editingProduct.id)
+        if (error) throw new Error(error.message)
+      } else {
+        const { error } = await supabase.from('products').insert(payload)
+        if (error) throw new Error(error.message)
+      }
     },
     onSuccess: () => {
-      toast.success('Producto registrado')
+      toast.success(editingProduct ? 'Producto actualizado' : 'Producto registrado')
       queryClient.invalidateQueries({ queryKey: ['products'] })
       setProdModal(false)
+      setEditingProduct(null)
       setProdForm({
         barcode: '',
         name: '',
@@ -271,7 +279,22 @@ export function InventoryPage() {
             <Plus className="h-3.5 w-3.5" />
             Proveedor
           </Button>
-          <Button size="sm" onClick={() => setProdModal(true)}>
+          <Button
+            size="sm"
+            onClick={() => {
+              setEditingProduct(null)
+              setProdForm({
+                barcode: '',
+                name: '',
+                cost_price: '0',
+                sale_price: '0',
+                stock: '0',
+                min_stock: '5',
+                supplier_id: '',
+              })
+              setProdModal(true)
+            }}
+          >
             <Plus className="h-3.5 w-3.5" />
             Nuevo Producto
           </Button>
@@ -335,17 +358,39 @@ export function InventoryPage() {
                       </Badge>
                     </td>
                     <td className="px-4 py-2.5 text-right">
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        onClick={() => {
-                          addToCart(p)
-                          setTab('pos')
-                        }}
-                      >
-                        <ShoppingCart className="h-3 w-3" />
-                        Vender
-                      </Button>
+                      <div className="inline-flex items-center gap-1">
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          title="Editar precios y stock"
+                          onClick={() => {
+                            setEditingProduct(p)
+                            setProdForm({
+                              barcode: p.barcode ?? '',
+                              name: p.name,
+                              cost_price: String(p.cost_price),
+                              sale_price: String(p.sale_price),
+                              stock: String(p.stock),
+                              min_stock: String(p.min_stock),
+                              supplier_id: p.supplier_id ?? '',
+                            })
+                            setProdModal(true)
+                          }}
+                        >
+                          <Edit3 className="h-3.5 w-3.5" />
+                        </Button>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => {
+                            addToCart(p)
+                            setTab('pos')
+                          }}
+                        >
+                          <ShoppingCart className="h-3 w-3" />
+                          Vender
+                        </Button>
+                      </div>
                     </td>
                   </tr>
                 ))}
@@ -472,7 +517,12 @@ export function InventoryPage() {
       )}
 
       {/* Product Modal */}
-      <Modal open={prodModal} onClose={() => setProdModal(false)} title="Nuevo Producto" maxWidth="md">
+      <Modal
+        open={prodModal}
+        onClose={() => setProdModal(false)}
+        title={editingProduct ? 'Editar Producto y Precios' : 'Nuevo Producto'}
+        maxWidth="md"
+      >
         <form
           onSubmit={(e) => {
             e.preventDefault()

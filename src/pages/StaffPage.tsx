@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Clock, Plus, UserPlus } from 'lucide-react'
+import { Clock, Edit3, Plus, UserPlus } from 'lucide-react'
 import { toast } from 'sonner'
 import { useAuth } from '@/contexts/AuthContext'
 import { supabase } from '@/lib/supabase'
@@ -17,6 +17,7 @@ export function StaffPage() {
 
   const [tab, setTab] = useState<'staff' | 'assignments' | 'attendance'>('staff')
   const [staffModal, setStaffModal] = useState(false)
+  const [editingStaff, setEditingStaff] = useState<any | null>(null)
   const [assignModal, setAssignModal] = useState(false)
 
   const [staffForm, setStaffForm] = useState({
@@ -95,7 +96,7 @@ export function StaffPage() {
   const createStaffMutation = useMutation({
     mutationFn: async () => {
       if (!supabase || !activeGym?.id) throw new Error('Sesión no activa')
-      const { error } = await supabase.from('staff').insert({
+      const payload = {
         gym_id: activeGym.id,
         document_id: staffForm.document_id.trim(),
         first_name: staffForm.first_name.trim(),
@@ -106,13 +107,20 @@ export function StaffPage() {
         base_salary: Number(staffForm.base_salary || 0),
         commission_rate: Number(staffForm.commission_rate || 0),
         work_schedule: { summary: staffForm.schedule_text },
-      })
-      if (error) throw new Error(error.message)
+      }
+      if (editingStaff) {
+        const { error } = await supabase.from('staff').update(payload).eq('id', editingStaff.id)
+        if (error) throw new Error(error.message)
+      } else {
+        const { error } = await supabase.from('staff').insert(payload)
+        if (error) throw new Error(error.message)
+      }
     },
     onSuccess: () => {
-      toast.success('Empleado registrado')
+      toast.success(editingStaff ? 'Empleado actualizado' : 'Empleado registrado')
       queryClient.invalidateQueries({ queryKey: ['staff'] })
       setStaffModal(false)
+      setEditingStaff(null)
     },
     onError: (err: Error) => toast.error(err.message),
   })
@@ -245,14 +253,38 @@ export function StaffPage() {
                         {Number(s.commission_rate)}%
                       </td>
                       <td className="px-4 py-2.5 text-right">
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          onClick={() => checkInMutation.mutate(s.id)}
-                        >
-                          <Clock className="h-3 w-3" />
-                          Marcar Entrada
-                        </Button>
+                        <div className="inline-flex items-center gap-1">
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            title="Editar sueldo y datos"
+                            onClick={() => {
+                              setEditingStaff(s)
+                              setStaffForm({
+                                document_id: s.document_id,
+                                first_name: s.first_name,
+                                last_name: s.last_name,
+                                job_title: s.job_title,
+                                phone: s.phone ?? '',
+                                email: s.email ?? '',
+                                base_salary: String(s.base_salary),
+                                commission_rate: String(s.commission_rate),
+                                schedule_text: s.work_schedule?.summary ?? '',
+                              })
+                              setStaffModal(true)
+                            }}
+                          >
+                            <Edit3 className="h-3.5 w-3.5" />
+                          </Button>
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            onClick={() => checkInMutation.mutate(s.id)}
+                          >
+                            <Clock className="h-3 w-3" />
+                            Entrada
+                          </Button>
+                        </div>
                       </td>
                     </tr>
                   ))
@@ -321,7 +353,7 @@ export function StaffPage() {
       <Modal
         open={staffModal}
         onClose={() => setStaffModal(false)}
-        title="Registrar Empleado"
+        title={editingStaff ? 'Editar Empleado y Sueldo' : 'Registrar Empleado'}
         maxWidth="lg"
       >
         <form

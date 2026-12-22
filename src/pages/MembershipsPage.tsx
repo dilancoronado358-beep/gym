@@ -88,10 +88,22 @@ export function MembershipsPage() {
     client_id: '',
     plan_id: '',
     start_date: new Date().toISOString().slice(0, 10),
+    custom_price: '',
     discount: '0',
     register_payment: true,
     payment_method_id: '',
     bank_reference: '',
+    notes: '',
+  })
+
+  // Edit existing membership Modal
+  const [editMemModal, setEditMemModal] = useState(false)
+  const [editingMembership, setEditingMembership] = useState<MembershipRow | null>(null)
+  const [editMemForm, setEditMemForm] = useState({
+    start_date: '',
+    end_date: '',
+    price_charged: '',
+    status: 'ACTIVA',
     notes: '',
   })
 
@@ -171,10 +183,9 @@ export function MembershipsPage() {
   const computedEndDate = selectedPlan
     ? addDays(assignForm.start_date, selectedPlan.duration_days)
     : assignForm.start_date
-  const computedTotal = Math.max(
-    0,
-    (selectedPlan?.price ?? 0) - Number(assignForm.discount || 0),
-  )
+  const basePrice =
+    assignForm.custom_price !== '' ? Number(assignForm.custom_price) : (selectedPlan?.price ?? 0)
+  const computedTotal = Math.max(0, basePrice - Number(assignForm.discount || 0))
 
   const assignMutation = useMutation({
     mutationFn: async () => {
@@ -315,6 +326,45 @@ export function MembershipsPage() {
     onError: (err: Error) => toast.error(err.message),
   })
 
+  const saveEditedMembershipMutation = useMutation({
+    mutationFn: async () => {
+      if (!supabase || !editingMembership || !activeGym?.id || !user?.id) return
+      const { error } = await supabase
+        .from('memberships')
+        .update({
+          start_date: editMemForm.start_date,
+          end_date: editMemForm.end_date,
+          price_charged: Number(editMemForm.price_charged || 0),
+          status: editMemForm.status,
+          notes: editMemForm.notes.trim() || null,
+        })
+        .eq('id', editingMembership.id)
+      if (error) throw new Error(error.message)
+
+      await supabase.from('membership_history').insert({
+        gym_id: activeGym.id,
+        membership_id: editingMembership.id,
+        client_id: editingMembership.client_id,
+        action: 'EDITADA',
+        previous_status: editingMembership.status,
+        new_status: editMemForm.status,
+        details: {
+          price_charged: Number(editMemForm.price_charged || 0),
+          end_date: editMemForm.end_date,
+        },
+        performed_by: user.id,
+      })
+    },
+    onSuccess: () => {
+      toast.success('Membresía actualizada')
+      queryClient.invalidateQueries({ queryKey: ['memberships'] })
+      queryClient.invalidateQueries({ queryKey: ['dashboard-metrics'] })
+      setEditMemModal(false)
+      setEditingMembership(null)
+    },
+    onError: (err: Error) => toast.error(err.message),
+  })
+
   const savePlanMutation = useMutation({
     mutationFn: async () => {
       if (!supabase || !activeGym?.id) throw new Error('Sesión no activa')
@@ -406,10 +456,12 @@ export function MembershipsPage() {
             <Button
               size="sm"
               onClick={() => {
+                const defaultPlan = plans.find((p) => p.active)
                 setAssignForm({
                   client_id: clients[0]?.id ?? '',
-                  plan_id: plans.find((p) => p.active)?.id ?? '',
+                  plan_id: defaultPlan?.id ?? '',
                   start_date: new Date().toISOString().slice(0, 10),
+                  custom_price: defaultPlan ? String(defaultPlan.price) : '',
                   discount: '0',
                   register_payment: true,
                   payment_method_id: paymentMethods[0]?.id ?? '',
@@ -553,8 +605,27 @@ export function MembershipsPage() {
                               <Button
                                 variant="ghost"
                                 size="icon"
+                                title="Editar valor o fechas"
+                                onClick={() => {
+                                  setEditingMembership(m)
+                                  setEditMemForm({
+                                    start_date: m.start_date,
+                                    end_date: m.end_date,
+                                    price_charged: String(m.price_charged),
+                                    status: m.status,
+                                    notes: m.notes ?? '',
+                                  })
+                                  setEditMemModal(true)
+                                }}
+                              >
+                                <Edit3 className="h-3.5 w-3.5" />
+                              </Button>
+                              <Button
+                                variant="ghost"
+                                size="icon"
                                 title="Renovar"
                                 onClick={() => {
+                                  const matchedPlan = plans.find((p) => p.id === m.plan_id)
                                   setAssignForm({
                                     client_id: m.client_id,
                                     plan_id: m.plan_id,
@@ -562,6 +633,7 @@ export function MembershipsPage() {
                                       daysLeft > 0
                                         ? m.end_date
                                         : new Date().toISOString().slice(0, 10),
+                                    custom_price: matchedPlan ? String(matchedPlan.price) : String(m.price_charged),
                                     discount: '0',
                                     register_payment: true,
                                     payment_method_id: paymentMethods[0]?.id ?? '',
@@ -735,7 +807,14 @@ export function MembershipsPage() {
               <label className="font-medium">Plan *</label>
               <select
                 value={assignForm.plan_id}
-                onChange={(e) => setAssignForm({ ...assignForm, plan_id: e.target.value })}
+                onChange={(e) => {
+                  const p = plans.find((pl) => pl.id === e.target.value)
+                  setAssignForm({
+                    ...assignForm,
+                    plan_id: e.target.value,
+                    custom_price: p ? String(p.price) : '',
+                  })
+                }}
                 required
                 className="h-10 w-full rounded border border-input bg-card px-3 text-sm"
               >
@@ -760,10 +839,21 @@ export function MembershipsPage() {
             </div>
           </div>
 
-          <div className="grid gap-3 rounded border border-border bg-muted/40 p-3 sm:grid-cols-3">
+          <div className="grid gap-3 rounded border border-border bg-muted/40 p-3 sm:grid-cols-4">
             <div>
-              <span className="text-muted-foreground">Vencimiento automático</span>
-              <p className="mt-0.5 font-semibold tabular-nums">{computedEndDate}</p>
+              <span className="text-muted-foreground">Vencimiento</span>
+              <p className="mt-1 font-semibold tabular-nums">{computedEndDate}</p>
+            </div>
+            <div>
+              <span className="text-muted-foreground">Valor ({currency})</span>
+              <Input
+                type="number"
+                min="0"
+                step="0.01"
+                value={assignForm.custom_price}
+                onChange={(e) => setAssignForm({ ...assignForm, custom_price: e.target.value })}
+                className="mt-0.5 h-8 text-xs"
+              />
             </div>
             <div>
               <span className="text-muted-foreground">Descuento ({currency})</span>
@@ -949,6 +1039,86 @@ export function MembershipsPage() {
             </Button>
             <Button type="submit" disabled={savePlanMutation.isPending}>
               Guardar Plan
+            </Button>
+          </div>
+        </form>
+      </Modal>
+      {/* Edit Existing Membership Modal */}
+      <Modal
+        open={editMemModal}
+        onClose={() => setEditMemModal(false)}
+        title="Modificar Membresía y Valor"
+        description="Ajusta el valor cobrado, fechas de vigencia o estado."
+        maxWidth="md"
+      >
+        <form
+          onSubmit={(e) => {
+            e.preventDefault()
+            saveEditedMembershipMutation.mutate()
+          }}
+          className="space-y-3 text-xs"
+        >
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div className="space-y-1">
+              <label className="font-medium">Fecha inicio</label>
+              <Input
+                type="date"
+                value={editMemForm.start_date}
+                onChange={(e) => setEditMemForm({ ...editMemForm, start_date: e.target.value })}
+                required
+              />
+            </div>
+            <div className="space-y-1">
+              <label className="font-medium">Fecha vencimiento</label>
+              <Input
+                type="date"
+                value={editMemForm.end_date}
+                onChange={(e) => setEditMemForm({ ...editMemForm, end_date: e.target.value })}
+                required
+              />
+            </div>
+          </div>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div className="space-y-1">
+              <label className="font-medium">Valor ({currency}) *</label>
+              <Input
+                type="number"
+                min="0"
+                step="0.01"
+                value={editMemForm.price_charged}
+                onChange={(e) => setEditMemForm({ ...editMemForm, price_charged: e.target.value })}
+                required
+              />
+            </div>
+            <div className="space-y-1">
+              <label className="font-medium">Estado</label>
+              <select
+                value={editMemForm.status}
+                onChange={(e) => setEditMemForm({ ...editMemForm, status: e.target.value })}
+                className="h-10 w-full rounded border border-input bg-card px-3 text-xs"
+              >
+                <option value="ACTIVA">ACTIVA</option>
+                <option value="PROXIMA_A_VENCER">PROXIMA_A_VENCER</option>
+                <option value="VENCIDA">VENCIDA</option>
+                <option value="CONGELADA">CONGELADA</option>
+                <option value="SUSPENDIDA">SUSPENDIDA</option>
+                <option value="CANCELADA">CANCELADA</option>
+              </select>
+            </div>
+          </div>
+          <div className="space-y-1">
+            <label className="font-medium">Observaciones</label>
+            <Input
+              value={editMemForm.notes}
+              onChange={(e) => setEditMemForm({ ...editMemForm, notes: e.target.value })}
+            />
+          </div>
+          <div className="flex justify-end gap-2 border-t border-border pt-3">
+            <Button type="button" variant="outline" onClick={() => setEditMemModal(false)}>
+              Cancelar
+            </Button>
+            <Button type="submit" disabled={saveEditedMembershipMutation.isPending}>
+              Guardar Cambios
             </Button>
           </div>
         </form>

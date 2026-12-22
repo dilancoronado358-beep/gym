@@ -38,6 +38,7 @@ export function SettingsPage() {
 
   const [phraseModal, setPhraseModal] = useState(false)
   const [editingPhrase, setEditingPhrase] = useState<DailyPhraseRow | null>(null)
+  const [deleteUserTarget, setDeleteUserTarget] = useState<any | null>(null)
   const [phraseForm, setPhraseForm] = useState({
     phrase: '',
     author: '',
@@ -170,6 +171,23 @@ export function SettingsPage() {
       refetchUsers()
     }
   }
+
+  const deleteUserMutation = useMutation({
+    mutationFn: async (profileId: string) => {
+      if (!supabase) throw new Error('Sesión no activa')
+      const { data, error } = await supabase.rpc('delete_gym_user', {
+        p_profile_id: profileId,
+      })
+      if (error) throw new Error(error.message)
+      return data as string
+    },
+    onSuccess: (msg) => {
+      toast.success(msg || 'Usuario eliminado')
+      setDeleteUserTarget(null)
+      refetchUsers()
+    },
+    onError: (err: Error) => toast.error(err.message),
+  })
 
   // Calcular qué frase corresponde al día de hoy (misma lógica determinística que el RPC)
   const todayStr = new Date().toISOString().slice(0, 10)
@@ -390,6 +408,7 @@ export function SettingsPage() {
                 <th className="px-4 py-2.5">Correo</th>
                 <th className="px-4 py-2.5">Rol</th>
                 <th className="px-4 py-2.5">Último acceso</th>
+                <th className="px-4 py-2.5 text-right">Acciones</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-border">
@@ -412,6 +431,17 @@ export function SettingsPage() {
                   </td>
                   <td className="px-4 py-2.5 text-muted-foreground tabular-nums">
                     {formatDateTime(u.last_login_at)}
+                  </td>
+                  <td className="px-4 py-2.5 text-right">
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      disabled={u.id === user?.id}
+                      title={u.id === user?.id ? 'No puedes eliminarte a ti mismo' : 'Eliminar usuario'}
+                      onClick={() => setDeleteUserTarget(u)}
+                    >
+                      <Trash2 className="h-3.5 w-3.5 text-destructive" />
+                    </Button>
                   </td>
                 </tr>
               ))}
@@ -515,6 +545,35 @@ export function SettingsPage() {
             </Button>
           </div>
         </form>
+      </Modal>
+      {/* Delete User Confirmation Modal */}
+      <Modal
+        open={Boolean(deleteUserTarget)}
+        onClose={() => setDeleteUserTarget(null)}
+        title="Eliminar Usuario del Gimnasio"
+        description="Se revocará su acceso inmediatamente conservando el historial de auditoría."
+        maxWidth="sm"
+      >
+        {deleteUserTarget && (
+          <div className="space-y-4 text-xs">
+            <p>
+              ¿Confirmas que deseas eliminar a <strong>{deleteUserTarget.full_name}</strong> (
+              {deleteUserTarget.email})?
+            </p>
+            <div className="flex justify-end gap-2 border-t border-border pt-3">
+              <Button variant="outline" onClick={() => setDeleteUserTarget(null)}>
+                Cancelar
+              </Button>
+              <Button
+                variant="destructive"
+                disabled={deleteUserMutation.isPending}
+                onClick={() => deleteUserMutation.mutate(deleteUserTarget.id)}
+              >
+                {deleteUserMutation.isPending ? 'Eliminando...' : 'Eliminar Usuario'}
+              </Button>
+            </div>
+          </div>
+        )}
       </Modal>
     </div>
   )
