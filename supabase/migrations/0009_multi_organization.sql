@@ -1,8 +1,6 @@
-
-+-- ============================================================================
+-- ============================================================================
 -- ENSING Fit — Migración 0009: Multi-Cuenta / Multi-Organización Aislada
 -- Cada organización creada empieza desde 0 con aislamiento estricto por gym_id
---CREACION DE NUEVOS USUARIOS EN LA APLICACION ENCESARIA EMPRESARIAL 
 -- ============================================================================
 
 -- 1. Código único de invitación por organización (para crear cuentas independientes ligadas a una sola organización)
