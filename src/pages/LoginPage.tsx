@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { z } from 'zod'
 import { toast } from 'sonner'
-import { Dumbbell, Eye, EyeOff, KeyRound, Lock, Mail, ScanLine, User } from 'lucide-react'
+import { Dumbbell, Eye, EyeOff, KeyRound, Lock, Mail, ScanLine, Timer, User } from 'lucide-react'
 import { useAuth } from '@/contexts/AuthContext'
 import { BRANDING } from '@/lib/branding'
 
@@ -208,6 +208,13 @@ export function LoginPage() {
               >
                 <Dumbbell className="h-3.5 w-3.5" />
                 Portal Clientes
+              </Link>
+              <Link
+                to="/temporizador"
+                className="flex h-10 w-full items-center justify-center gap-1.5 rounded border border-zinc-700 bg-zinc-900/90 text-[11px] font-semibold uppercase tracking-[0.1em] text-white transition-colors hover:border-white hover:bg-zinc-800 sm:col-span-2"
+              >
+                <Timer className="h-3.5 w-3.5" />
+                Temporizador
               </Link>
             </div>
 

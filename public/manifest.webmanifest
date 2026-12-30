@@ -1,0 +1,15 @@
+{
+  "name": "ENSING Fit — ERP Gimnasios",
+  "short_name": "ENSING Fit",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#09090b",
+  "theme_color": "#09090b",
+  "icons": [
+    {
+      "src": "https://res.cloudinary.com/jellvthl/image/upload/v1796088189/ChatGPT_Image_9_ago_2026_08_49_19_p.m._1.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
+  ]
+}

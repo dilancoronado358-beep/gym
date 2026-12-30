@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import {
   ArrowLeft,
   CalendarDays,
@@ -125,6 +125,8 @@ type AuthStep = 'identify' | 'create_password' | 'enter_password'
 
 export function ClientPortalPage() {
   const { user, activeGym } = useAuth()
+  const [searchParams] = useSearchParams()
+  const urlOrgId = searchParams.get('org')
 
   const [gyms, setGyms] = useState<PortalGym[]>([])
   const [selectedGymId, setSelectedGymId] = useState('')
@@ -177,6 +179,7 @@ export function ClientPortalPage() {
           setGyms(list)
           const savedGym = window.localStorage.getItem('ensing-fit-portal-gym')
           const gymId =
+            list.find((g) => g.id === urlOrgId)?.id ??
             list.find((g) => g.id === activeGym?.id)?.id ??
             list.find((g) => g.id === savedGym)?.id ??
             list[0]?.id ??
@@ -189,6 +192,22 @@ export function ClientPortalPage() {
 
         const savedToken = window.localStorage.getItem('ensing-fit-portal-token')
         if (savedToken) {
+          // Restaurar caché local de inmediato por si hay red lenta/intermitente
+          try {
+            const cachedRaw = window.localStorage.getItem('ensing-fit-portal-cache')
+            if (cachedRaw) {
+              const cached = JSON.parse(cachedRaw) as PortalData
+              if (cached?.authenticated) {
+                setSessionToken(savedToken)
+                setPortal(cached)
+                setCompletedIds(cached.completed_exercise_ids_today ?? [])
+                if (cached.gym_id) setSelectedGymId(cached.gym_id)
+              }
+            }
+          } catch {
+            // ignore invalid cache
+          }
+
           const { data: resumed, error } = await supabase!.rpc('resume_client_portal_session', {
             p_session_token: savedToken,
           })
@@ -198,8 +217,17 @@ export function ClientPortalPage() {
             setPortal(res)
             setCompletedIds(res.completed_exercise_ids_today ?? [])
             if (res.gym_id) setSelectedGymId(res.gym_id)
-          } else {
+            try {
+              window.localStorage.setItem('ensing-fit-portal-cache', JSON.stringify(res))
+            } catch {
+              // ignore storage quota errors
+            }
+          } else if (!error && resumed && resumed.authenticated === false) {
+            // Solo cerrar si el servidor confirma explícitamente que la sesión fue cerrada/revocada
             window.localStorage.removeItem('ensing-fit-portal-token')
+            window.localStorage.removeItem('ensing-fit-portal-cache')
+            setSessionToken(null)
+            setPortal(null)
           }
         }
       } finally {
@@ -208,7 +236,7 @@ export function ClientPortalPage() {
     }
 
     init()
-  }, [activeGym?.id])
+  }, [activeGym?.id, urlOrgId])
 
   // Step 1: Verify if client exists and whether they already have a password
   const handleIdentify = async (e: React.FormEvent) => {
@@ -275,6 +303,11 @@ export function ClientPortalPage() {
         window.localStorage.setItem('ensing-fit-portal-token', res.session_token)
         setSessionToken(res.session_token)
       }
+      try {
+        window.localStorage.setItem('ensing-fit-portal-cache', JSON.stringify(res))
+      } catch {
+        // ignore storage quota errors
+      }
       setCompletedIds(res.completed_exercise_ids_today ?? [])
       setPortal(res)
     } finally {
@@ -313,6 +346,11 @@ export function ClientPortalPage() {
         window.localStorage.setItem('ensing-fit-portal-token', res.session_token)
         setSessionToken(res.session_token)
       }
+      try {
+        window.localStorage.setItem('ensing-fit-portal-cache', JSON.stringify(res))
+      } catch {
+        // ignore storage quota errors
+      }
       setCompletedIds(res.completed_exercise_ids_today ?? [])
       setPortal(res)
     } finally {
@@ -345,6 +383,7 @@ export function ClientPortalPage() {
       await supabase.rpc('logout_client_portal', { p_session_token: token })
     }
     window.localStorage.removeItem('ensing-fit-portal-token')
+    window.localStorage.removeItem('ensing-fit-portal-cache')
     setSessionToken(null)
     setPortal(null)
     setPassword('')

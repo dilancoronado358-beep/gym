@@ -3,9 +3,11 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useRef,
   useState,
   type ReactNode,
 } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
 import type { Session, User } from '@supabase/supabase-js'
 import { isSupabaseConfigured, supabase } from '@/lib/supabase'
 import type { Gym, Profile } from '@/types/database'
@@ -30,17 +32,21 @@ interface AuthContextValue {
     phone?: string
     address?: string
   }) => Promise<{ error: string | null }>
+  joinOrganizationByCode: (inviteCode: string) => Promise<{ error: string | null }>
 }
 
 const AuthContext = createContext<AuthContextValue | undefined>(undefined)
 
 export function AuthProvider({ children }: { children: ReactNode }) {
+  const queryClient = useQueryClient()
   const [loading, setLoading] = useState(true)
   const [session, setSession] = useState<Session | null>(null)
   const [user, setUser] = useState<User | null>(null)
   const [profile, setProfile] = useState<Profile | null>(null)
   const [availableGyms, setAvailableGyms] = useState<Gym[]>([])
   const [activeGymId, setActiveGymIdState] = useState<string | null>(null)
+  const profileRef = useRef<Profile | null>(null)
+  profileRef.current = profile
 
   const loadProfileAndGyms = useCallback(async (currentUser: User | null) => {
     if (!supabase || !currentUser) {
@@ -56,7 +62,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       .eq('id', currentUser.id)
       .maybeSingle()
 
-    if (profileError || !profileData) {
+    if (profileError) {
+      // Si hay un corte momentáneo de red y ya tenemos el perfil del mismo usuario, no cerrar ni limpiar la sesión
+      if (profileRef.current?.id === currentUser.id) {
+        return
+      }
+      setProfile(null)
+      setAvailableGyms([])
+      return
+    }
+
+    if (!profileData) {
       setProfile(null)
       setAvailableGyms([])
       return
@@ -125,14 +141,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (mounted) setLoading(false)
     })
 
-    const { data: listener } = supabase.auth.onAuthStateChange(async (_event, nextSession) => {
+    const { data: listener } = supabase.auth.onAuthStateChange(async (event, nextSession) => {
+      if (event === 'TOKEN_REFRESHED' && nextSession?.user) {
+        // Renovación silenciosa en segundo plano sin recargar pantalla ni perder estado
+        setSession(nextSession)
+        setUser(nextSession.user)
+        return
+      }
+
       if (nextSession?.user) {
-        setLoading(true)
+        const isSameUserWithProfile = profileRef.current?.id === nextSession.user.id
+        if (!isSameUserWithProfile) setLoading(true)
         setSession(nextSession)
         setUser(nextSession.user)
         await loadProfileAndGyms(nextSession.user)
         setLoading(false)
-      } else {
+      } else if (event === 'SIGNED_OUT' || event === 'INITIAL_SESSION') {
         setSession(null)
         setUser(null)
         setProfile(null)
@@ -142,8 +166,43 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
     })
 
+    // Mantener la sesión viva indefinidamente hasta que el usuario cierre sesión manualmente:
+    // renueva el token proactivamente cada 20 min y al volver a abrir la pestaña o recuperar internet.
+    const keepSessionAlive = async () => {
+      if (!supabase) return
+      try {
+        const { data } = await supabase.auth.getSession()
+        const current = data.session
+        if (!current) return
+        const expiresAtMs = (current.expires_at ?? 0) * 1000
+        const remainingMs = expiresAtMs - Date.now()
+        // Si falta menos de 20 minutos para expirar (o ya expiró al despertar el dispositivo), renovar
+        if (remainingMs < 20 * 60 * 1000) {
+          const { data: refreshed } = await supabase.auth.refreshSession()
+          if (refreshed.session) {
+            setSession(refreshed.session)
+            setUser(refreshed.session.user)
+          }
+        }
+      } catch {
+        // Ignorar errores transitorios de red; se reintentará al recuperar conexión
+      }
+    }
+
+    const keepAliveTimer = window.setInterval(keepSessionAlive, 20 * 60 * 1000)
+    const onVisibilityOrOnline = () => {
+      if (document.visibilityState === 'visible') {
+        void keepSessionAlive()
+      }
+    }
+    document.addEventListener('visibilitychange', onVisibilityOrOnline)
+    window.addEventListener('online', onVisibilityOrOnline)
+
     return () => {
       mounted = false
+      window.clearInterval(keepAliveTimer)
+      document.removeEventListener('visibilitychange', onVisibilityOrOnline)
+      window.removeEventListener('online', onVisibilityOrOnline)
       listener.subscription.unsubscribe()
     }
   }, [loadProfileAndGyms])
@@ -151,6 +210,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const setActiveGymId = (gymId: string) => {
     setActiveGymIdState(gymId)
     window.localStorage.setItem('ensing-fit-active-gym', gymId)
+    // Limpiar caché completa de consultas para garantizar cero mezcla de datos entre organizaciones
+    queryClient.clear()
   }
 
   const signIn = async (email: string, password: string) => {
@@ -208,6 +269,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       p_address: payload.address || null,
     })
     if (error) return { error: error.message }
+    queryClient.clear()
+    await refreshAuth()
+    return { error: null }
+  }
+
+  const joinOrganizationByCode = async (inviteCode: string) => {
+    if (!supabase) return { error: 'Supabase no está configurado.' }
+    const { error } = await supabase.rpc('join_organization_by_code', {
+      p_invite_code: inviteCode.trim().toUpperCase(),
+    })
+    if (error) return { error: error.message }
+    queryClient.clear()
     await refreshAuth()
     return { error: null }
   }
@@ -231,6 +304,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         resetPassword,
         signOut,
         bootstrapGym,
+        joinOrganizationByCode,
       }}
     >
       {children}

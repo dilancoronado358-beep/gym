@@ -19,6 +19,7 @@ import {
 import { toast } from 'sonner'
 import { useAuth } from '@/contexts/AuthContext'
 import { exportToExcelCSV } from '@/lib/export'
+import { sendHubFaceEnrollRequest } from '@/lib/offlineHub'
 import { supabase } from '@/lib/supabase'
 import { formatCurrency, formatDateTime, formatShortDate } from '@/lib/utils'
 import { Badge } from '@/components/ui/badge'
@@ -274,16 +275,39 @@ export function ClientsPage() {
 
   const requestTabletFaceMutation = useMutation({
     mutationFn: async (client: ClientRow) => {
-      if (!supabase) throw new Error('Sesión no activa')
-      const { error } = await supabase.rpc('request_tablet_face_enrollment', {
-        p_client_id: client.id,
-      })
-      if (error) throw new Error(error.message)
-      return client
+      let sentOnline = false
+      let sentLocal = false
+
+      if (activeGym?.id) {
+        sentLocal = await sendHubFaceEnrollRequest(activeGym.id, {
+          request_id: `lan-${Date.now()}`,
+          client_id: client.id,
+          client_name: `${client.first_name} ${client.last_name}`,
+          document_id: client.document_id,
+          access_code: client.access_code || '',
+          created_at: new Date().toISOString(),
+        })
+      }
+
+      if (supabase && navigator.onLine) {
+        const { error } = await supabase.rpc('request_tablet_face_enrollment', {
+          p_client_id: client.id,
+        })
+        if (!error) sentOnline = true
+        else if (!sentLocal) throw new Error(error.message)
+      }
+
+      if (!sentOnline && !sentLocal) {
+        throw new Error('Sin internet ni Hub Local LAN configurado')
+      }
+      return { client, sentLocal, sentOnline }
     },
-    onSuccess: (client) => {
+    onSuccess: ({ client, sentLocal, sentOnline }) => {
       toast.success(`Cámara activada en Tablet para ${client.first_name} ${client.last_name}`, {
-        description: 'La Pantalla de Registro ya está lista para capturar su rostro.',
+        description:
+          sentLocal && !sentOnline
+            ? 'Enviado por Wi-Fi Local (Modo Offline).'
+            : 'La Pantalla de Registro ya está lista para capturar su rostro.',
       })
     },
     onError: (err: Error) => toast.error(err.message),

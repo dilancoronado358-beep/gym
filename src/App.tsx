@@ -26,6 +26,7 @@ import { SettingsPage } from '@/pages/SettingsPage'
 import { SetupSupabasePage } from '@/pages/SetupSupabasePage'
 import { StaffPage } from '@/pages/StaffPage'
 import { TenantsPage } from '@/pages/TenantsPage'
+import { TimerPage } from '@/pages/TimerPage'
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -75,6 +76,7 @@ function AppRouter() {
         <Route path="/login" element={<LoginPage />} />
         <Route path="/pantalla-registro" element={<KioskCheckInPage />} />
         <Route path="/mi-rutina" element={<ClientPortalPage />} />
+        <Route path="/temporizador" element={<TimerPage />} />
         <Route path="*" element={<Navigate to="/login" replace />} />
       </Routes>
     )
@@ -85,6 +87,7 @@ function AppRouter() {
       <Routes>
         <Route path="/pantalla-registro" element={<KioskCheckInPage />} />
         <Route path="/mi-rutina" element={<ClientPortalPage />} />
+        <Route path="/temporizador" element={<TimerPage />} />
         <Route path="*" element={<GymOnboardingPage />} />
       </Routes>
     )
@@ -94,6 +97,7 @@ function AppRouter() {
     <Routes>
       <Route path="/pantalla-registro" element={<KioskCheckInPage />} />
       <Route path="/mi-rutina" element={<ClientPortalPage />} />
+      <Route path="/temporizador" element={<TimerPage />} />
       <Route element={<AppLayout />}>
         <Route path="/" element={<DashboardPage />} />
         <Route path="/clientes" element={<RoleRoute moduleKey="clients"><ClientsPage /></RoleRoute>} />

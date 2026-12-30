@@ -1,6 +1,7 @@
 import { useState } from 'react'
+import { createClient } from '@supabase/supabase-js'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Edit3, Plus, Quote, Trash2 } from 'lucide-react'
+import { Edit3, Plus, Quote, Trash2, UserPlus } from 'lucide-react'
 import { toast } from 'sonner'
 import { useAuth } from '@/contexts/AuthContext'
 import { ROLE_LABELS } from '@/lib/permissions'
@@ -10,6 +11,8 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Modal } from '@/components/ui/modal'
+import { OfflineHubTab } from '@/components/settings/OfflineHubTab'
+import { TimerSettingsTab } from '@/components/settings/TimerSettingsTab'
 import type { UserRole } from '@/types/database'
 
 interface DailyPhraseRow {
@@ -24,9 +27,9 @@ interface DailyPhraseRow {
 }
 
 export function SettingsPage() {
-  const { activeGym, user, refreshAuth } = useAuth()
+  const { activeGym, user, profile, refreshAuth } = useAuth()
   const queryClient = useQueryClient()
-  const [tab, setTab] = useState<'gym' | 'phrases' | 'users' | 'audit'>('gym')
+  const [tab, setTab] = useState<'gym' | 'timer' | 'offline' | 'phrases' | 'users' | 'audit'>('gym')
 
   const [gymForm, setGymForm] = useState({
     commercial_name: activeGym?.commercial_name || '',
@@ -39,6 +42,13 @@ export function SettingsPage() {
   const [phraseModal, setPhraseModal] = useState(false)
   const [editingPhrase, setEditingPhrase] = useState<DailyPhraseRow | null>(null)
   const [deleteUserTarget, setDeleteUserTarget] = useState<any | null>(null)
+  const [createUserModal, setCreateUserModal] = useState(false)
+  const [newUserForm, setNewUserForm] = useState({
+    full_name: '',
+    email: '',
+    password: '',
+    role: 'RECEPCIONISTA' as UserRole,
+  })
   const [phraseForm, setPhraseForm] = useState({
     phrase: '',
     author: '',
@@ -172,6 +182,54 @@ export function SettingsPage() {
     }
   }
 
+  const createPlatformUserMutation = useMutation({
+    mutationFn: async () => {
+      if (!supabase || !activeGym?.id) throw new Error('Sesión no activa')
+      const fullName = newUserForm.full_name.trim()
+      const email = newUserForm.email.trim().toLowerCase()
+      if (!fullName || !email || newUserForm.password.length < 6) {
+        throw new Error('Completa nombre, correo y contraseña (mín. 6 caracteres)')
+      }
+
+      // Cliente secundario sin persistencia para no cerrar la sesión del administrador actual
+      const tempClient = createClient(
+        import.meta.env.VITE_SUPABASE_URL as string,
+        import.meta.env.VITE_SUPABASE_ANON_KEY as string,
+        {
+          auth: {
+            persistSession: false,
+            autoRefreshToken: false,
+            detectSessionInUrl: false,
+          },
+        },
+      )
+
+      const { error: signUpErr } = await tempClient.auth.signUp({
+        email,
+        password: newUserForm.password,
+        options: { data: { full_name: fullName, role: newUserForm.role } },
+      })
+      if (signUpErr && !signUpErr.message.toLowerCase().includes('already registered')) {
+        throw new Error(signUpErr.message)
+      }
+
+      const { error: assignErr } = await supabase.rpc('assign_user_by_email_to_organization', {
+        p_email: email,
+        p_full_name: fullName,
+        p_gym_id: activeGym.id,
+        p_role: newUserForm.role,
+      })
+      if (assignErr) throw new Error(assignErr.message)
+    },
+    onSuccess: () => {
+      toast.success(`Usuario ${newUserForm.full_name} creado para ${activeGym?.commercial_name}`)
+      setCreateUserModal(false)
+      setNewUserForm({ full_name: '', email: '', password: '', role: 'RECEPCIONISTA' })
+      refetchUsers()
+    },
+    onError: (err: Error) => toast.error(err.message),
+  })
+
   const deleteUserMutation = useMutation({
     mutationFn: async (profileId: string) => {
       if (!supabase) throw new Error('Sesión no activa')
@@ -216,6 +274,8 @@ export function SettingsPage() {
         {(
           [
             ['gym', 'Datos del Gimnasio'],
+            ['timer', 'Temporizador'],
+            ['offline', 'Modo Offline / Hub'],
             ['phrases', `Frases Diarias (${phrases.length})`],
             ['users', `Usuarios y Roles (${users.length})`],
             ['audit', 'Auditoría de Movimientos'],
@@ -235,6 +295,9 @@ export function SettingsPage() {
           </button>
         ))}
       </div>
+
+      {tab === 'timer' && <TimerSettingsTab />}
+      {tab === 'offline' && <OfflineHubTab />}
 
       {tab === 'gym' && (
         <form
@@ -400,53 +463,71 @@ export function SettingsPage() {
       )}
 
       {tab === 'users' && (
-        <div className="overflow-hidden rounded-md border border-border bg-card">
-          <table className="w-full text-left text-xs">
-            <thead>
-              <tr className="border-b border-border bg-muted/40 text-[11px] uppercase tracking-wider text-muted-foreground">
-                <th className="px-4 py-2.5">Usuario</th>
-                <th className="px-4 py-2.5">Correo</th>
-                <th className="px-4 py-2.5">Rol</th>
-                <th className="px-4 py-2.5">Último acceso</th>
-                <th className="px-4 py-2.5 text-right">Acciones</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-border">
-              {(users as any[]).map((u) => (
-                <tr key={u.id}>
-                  <td className="px-4 py-2.5 font-medium">{u.full_name}</td>
-                  <td className="px-4 py-2.5 text-muted-foreground">{u.email}</td>
-                  <td className="px-4 py-2.5">
-                    <select
-                      value={u.role}
-                      onChange={(e) => updateUserRole(u.id, e.target.value as UserRole)}
-                      className="h-8 rounded border border-input bg-card px-2 text-xs"
-                    >
-                      {(Object.keys(ROLE_LABELS) as UserRole[]).map((role) => (
-                        <option key={role} value={role}>
-                          {ROLE_LABELS[role]}
-                        </option>
-                      ))}
-                    </select>
-                  </td>
-                  <td className="px-4 py-2.5 text-muted-foreground tabular-nums">
-                    {formatDateTime(u.last_login_at)}
-                  </td>
-                  <td className="px-4 py-2.5 text-right">
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      disabled={u.id === user?.id}
-                      title={u.id === user?.id ? 'No puedes eliminarte a ti mismo' : 'Eliminar usuario'}
-                      onClick={() => setDeleteUserTarget(u)}
-                    >
-                      <Trash2 className="h-3.5 w-3.5 text-destructive" />
-                    </Button>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+        <div className="space-y-4">
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+            <p className="text-xs text-muted-foreground">
+              Cuentas con acceso al sistema para <strong>{activeGym?.commercial_name}</strong>.
+            </p>
+            <Button size="sm" onClick={() => setCreateUserModal(true)}>
+              <UserPlus className="h-3.5 w-3.5" />
+              Crear Usuario de Plataforma
+            </Button>
+          </div>
+
+          <div className="overflow-hidden rounded-md border border-border bg-card">
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead>
+                  <tr className="border-b border-border bg-muted/40 text-[11px] uppercase tracking-wider text-muted-foreground">
+                    <th className="px-4 py-2.5">Usuario</th>
+                    <th className="px-4 py-2.5">Correo</th>
+                    <th className="px-4 py-2.5">Rol</th>
+                    <th className="px-4 py-2.5">Último acceso</th>
+                    <th className="px-4 py-2.5 text-right">Acciones</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border">
+                  {(users as any[]).map((u) => (
+                    <tr key={u.id}>
+                      <td className="px-4 py-2.5 font-medium">{u.full_name}</td>
+                      <td className="px-4 py-2.5 text-muted-foreground">{u.email}</td>
+                      <td className="px-4 py-2.5">
+                        <select
+                          value={u.role}
+                          onChange={(e) => updateUserRole(u.id, e.target.value as UserRole)}
+                          className="h-8 rounded border border-input bg-card px-2 text-xs"
+                        >
+                          {(Object.keys(ROLE_LABELS) as UserRole[])
+                            .filter((r) => profile?.role === 'SUPERADMIN' || r !== 'SUPERADMIN')
+                            .map((role) => (
+                              <option key={role} value={role}>
+                                {ROLE_LABELS[role]}
+                              </option>
+                            ))}
+                        </select>
+                      </td>
+                      <td className="px-4 py-2.5 text-muted-foreground tabular-nums">
+                        {formatDateTime(u.last_login_at)}
+                      </td>
+                      <td className="px-4 py-2.5 text-right">
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          disabled={u.id === user?.id}
+                          title={
+                            u.id === user?.id ? 'No puedes eliminarte a ti mismo' : 'Eliminar usuario'
+                          }
+                          onClick={() => setDeleteUserTarget(u)}
+                        >
+                          <Trash2 className="h-3.5 w-3.5 text-destructive" />
+                        </Button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
         </div>
       )}
 
@@ -546,6 +627,83 @@ export function SettingsPage() {
           </div>
         </form>
       </Modal>
+      {/* Create Platform User Modal */}
+      <Modal
+        open={createUserModal}
+        onClose={() => setCreateUserModal(false)}
+        title={`Crear Usuario de Plataforma — ${activeGym?.commercial_name || ''}`}
+        description="Crea una cuenta con acceso directo a esta organización y al rol asignado."
+        maxWidth="md"
+      >
+        <form
+          onSubmit={(e) => {
+            e.preventDefault()
+            createPlatformUserMutation.mutate()
+          }}
+          className="space-y-3 text-xs"
+        >
+          <div className="space-y-1">
+            <label className="font-medium">Nombre completo *</label>
+            <Input
+              placeholder="Ej. Andrea Torres"
+              value={newUserForm.full_name}
+              onChange={(e) => setNewUserForm({ ...newUserForm, full_name: e.target.value })}
+              required
+            />
+          </div>
+
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div className="space-y-1">
+              <label className="font-medium">Correo electrónico *</label>
+              <Input
+                type="email"
+                placeholder="andrea@gimnasio.com"
+                value={newUserForm.email}
+                onChange={(e) => setNewUserForm({ ...newUserForm, email: e.target.value })}
+                required
+              />
+            </div>
+            <div className="space-y-1">
+              <label className="font-medium">Contraseña inicial *</label>
+              <Input
+                type="password"
+                minLength={6}
+                placeholder="Mínimo 6 caracteres"
+                value={newUserForm.password}
+                onChange={(e) => setNewUserForm({ ...newUserForm, password: e.target.value })}
+                required
+              />
+            </div>
+          </div>
+
+          <div className="space-y-1">
+            <label className="font-medium">Rol en la plataforma *</label>
+            <select
+              value={newUserForm.role}
+              onChange={(e) => setNewUserForm({ ...newUserForm, role: e.target.value as UserRole })}
+              className="h-10 w-full rounded border border-input bg-card px-3 text-xs"
+            >
+              {(Object.keys(ROLE_LABELS) as UserRole[])
+                .filter((r) => profile?.role === 'SUPERADMIN' || r !== 'SUPERADMIN')
+                .map((role) => (
+                  <option key={role} value={role}>
+                    {ROLE_LABELS[role]}
+                  </option>
+                ))}
+            </select>
+          </div>
+
+          <div className="flex justify-end gap-2 border-t border-border pt-3">
+            <Button type="button" variant="outline" onClick={() => setCreateUserModal(false)}>
+              Cancelar
+            </Button>
+            <Button type="submit" disabled={createPlatformUserMutation.isPending}>
+              {createPlatformUserMutation.isPending ? 'Creando...' : 'Crear Usuario'}
+            </Button>
+          </div>
+        </form>
+      </Modal>
+
       {/* Delete User Confirmation Modal */}
       <Modal
         open={Boolean(deleteUserTarget)}

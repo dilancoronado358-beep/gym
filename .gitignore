@@ -23,3 +23,6 @@ Thumbs.db
 # Logs
 npm-debug.log*
 *.log
+
+# Local Offline Hub runtime state
+biometric-bridge/hub-state.json

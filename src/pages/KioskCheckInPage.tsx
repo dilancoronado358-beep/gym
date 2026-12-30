@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import {
   ArrowLeft,
   CalendarClock,
@@ -14,6 +14,7 @@ import {
   ScanFace,
   ShieldX,
   UserCheck,
+  WifiOff,
   X,
 } from 'lucide-react'
 import { toast } from 'sonner'
@@ -24,6 +25,17 @@ import {
   ensureFaceModelsLoaded,
   extractFaceDescriptorFromVideo,
 } from '@/lib/faceRecognition'
+import {
+  enqueueOfflineKioskEvent,
+  evaluateOfflineCodeCheckIn,
+  evaluateOfflineFaceCheckIn,
+  getOfflineQueueCount,
+  loadKioskSnapshot,
+  refreshKioskSnapshotFromCloud,
+  sendHubFaceEnrollCancel,
+  subscribeLocalHubEvents,
+  syncOfflineQueueToSupabase,
+} from '@/lib/offlineHub'
 import { supabase } from '@/lib/supabase'
 import { formatDateTime } from '@/lib/utils'
 import { Badge } from '@/components/ui/badge'
@@ -83,6 +95,8 @@ const AUTO_RESET_SECONDS = 12
 
 export function KioskCheckInPage() {
   const { user, activeGym } = useAuth()
+  const [searchParams] = useSearchParams()
+  const urlOrgId = searchParams.get('org')
   const [gyms, setGyms] = useState<KioskGym[]>([])
   const [selectedGymId, setSelectedGymId] = useState<string>('')
   const [mode, setMode] = useState<'code' | 'face'>('code')
@@ -102,6 +116,10 @@ export function KioskCheckInPage() {
   const [cameraError, setCameraError] = useState<string | null>(null)
   const [modelsReady, setModelsReady] = useState(false)
   const [faceStatusMsg, setFaceStatusMsg] = useState('Alinea tu rostro dentro del óvalo')
+  const [isOnline, setIsOnline] = useState(() =>
+    typeof navigator !== 'undefined' ? navigator.onLine : true,
+  )
+  const [pendingSyncCount, setPendingSyncCount] = useState(0)
 
   const inputRef = useRef<HTMLInputElement>(null)
   const videoRef = useRef<HTMLVideoElement>(null)
@@ -118,22 +136,71 @@ export function KioskCheckInPage() {
     return () => clearInterval(id)
   }, [])
 
-  // Load active gyms for kiosk
+  // Load active gyms for kiosk (with offline fallback)
   useEffect(() => {
-    if (!supabase) return
+    const saved = window.localStorage.getItem('ensing-fit-kiosk-gym')
+    const fallbackGymId = urlOrgId || activeGym?.id || saved || ''
+
+    if (!supabase || !navigator.onLine) {
+      if (fallbackGymId) {
+        setSelectedGymId(fallbackGymId)
+        loadKioskSnapshot(fallbackGymId).then((snap) => {
+          if (snap) {
+            setGyms([{ id: snap.gym_id, commercial_name: snap.gym_name, logo_url: snap.logo_url }])
+          }
+        })
+      }
+      return
+    }
+
     supabase.rpc('get_kiosk_gyms').then(({ data, error }) => {
-      if (error || !data) return
+      if (error || !data) {
+        if (fallbackGymId) setSelectedGymId(fallbackGymId)
+        return
+      }
       const list = data as KioskGym[]
       setGyms(list)
-      const saved = window.localStorage.getItem('ensing-fit-kiosk-gym')
       const preferred =
+        list.find((g) => g.id === urlOrgId)?.id ??
         list.find((g) => g.id === activeGym?.id)?.id ??
         list.find((g) => g.id === saved)?.id ??
         list[0]?.id ??
         ''
       setSelectedGymId(preferred)
+      if (preferred) window.localStorage.setItem('ensing-fit-kiosk-gym', preferred)
     })
-  }, [activeGym?.id])
+  }, [activeGym?.id, urlOrgId])
+
+  // Online/Offline detection + Caché de snapshot facial + Auto-sync de cola pendiente
+  useEffect(() => {
+    const onOnline = () => setIsOnline(true)
+    const onOffline = () => setIsOnline(false)
+    window.addEventListener('online', onOnline)
+    window.addEventListener('offline', onOffline)
+    return () => {
+      window.removeEventListener('online', onOnline)
+      window.removeEventListener('offline', onOffline)
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!selectedGymId) return
+    setPendingSyncCount(getOfflineQueueCount(selectedGymId))
+
+    const runSync = async () => {
+      if (!navigator.onLine) return
+      const res = await syncOfflineQueueToSupabase(selectedGymId)
+      setPendingSyncCount(getOfflineQueueCount(selectedGymId))
+      if (res.synced > 0) {
+        toast.success(`${res.synced} registro(s) offline sincronizados con la nube`)
+      }
+      await refreshKioskSnapshotFromCloud(selectedGymId)
+    }
+
+    runSync()
+    const syncTimer = setInterval(runSync, 5 * 60 * 1000)
+    return () => clearInterval(syncTimer)
+  }, [selectedGymId, isOnline])
 
   // Poll + Realtime listener for remote facial enrollment requests from Control Principal
   const checkPendingEnrollment = useCallback(async () => {
@@ -155,10 +222,29 @@ export function KioskCheckInPage() {
   }, [selectedGymId])
 
   useEffect(() => {
-    if (!supabase || !selectedGymId) return
-    checkPendingEnrollment()
+    if (!selectedGymId) return
 
-    const pollId = setInterval(checkPendingEnrollment, 3000)
+    // 1. Escuchar comandos remotos del Hub Local LAN (funciona SIN internet)
+    const unsubHub = subscribeLocalHubEvents(selectedGymId, {
+      onFaceEnrollRequest: (enrollment) => {
+        if (enrollment?.client_id) {
+          setPendingEnrollment(enrollment as PendingEnrollment)
+          setEnrollmentSamples([])
+          setResult(null)
+        }
+      },
+      onFaceEnrollCancel: () => {
+        setPendingEnrollment(null)
+        setEnrollmentSamples([])
+      },
+    })
+
+    if (!supabase) return unsubHub
+
+    checkPendingEnrollment()
+    const pollId = setInterval(() => {
+      if (navigator.onLine) checkPendingEnrollment()
+    }, 3000)
     const channel = supabase
       .channel(`kiosk-enroll-${selectedGymId}`)
       .on(
@@ -176,6 +262,7 @@ export function KioskCheckInPage() {
       .subscribe()
 
     return () => {
+      unsubHub()
       clearInterval(pollId)
       supabase?.removeChannel(channel)
     }
@@ -275,32 +362,52 @@ export function KioskCheckInPage() {
     direction: 'ENTRADA' | 'SALIDA' = 'ENTRADA',
   ) => {
     e?.preventDefault()
-    if (!supabase) return toast.error('Base de datos no conectada')
     if (!selectedGymId) return toast.error('No hay un gimnasio activo configurado')
     const cleanCode = code.trim().toUpperCase()
     if (!cleanCode) return toast.error('Ingresa tu código de acceso')
 
     setSubmitting(true)
     try {
-      const { data, error } = await supabase.rpc('kiosk_check_in', {
-        p_gym_id: selectedGymId,
-        p_access_code: cleanCode,
-        p_direction: direction,
-      })
-      if (error) {
-        toast.error('Error al validar código', { description: error.message })
+      if (supabase && navigator.onLine) {
+        try {
+          const { data, error } = await supabase.rpc('kiosk_check_in', {
+            p_gym_id: selectedGymId,
+            p_access_code: cleanCode,
+            p_direction: direction,
+          })
+          if (!error && data) {
+            setResult(data as KioskResult)
+            setCode('')
+            return
+          }
+        } catch {
+          // fallback offline abajo
+        }
+      }
+
+      // Validación Offline contra caché local / Hub LAN
+      const snapshot = await loadKioskSnapshot(selectedGymId)
+      if (!snapshot) {
+        toast.error('Sin internet y sin caché local sincronizada para esta organización')
         return
       }
-      setResult(data as KioskResult)
+      const offlineResult = evaluateOfflineCodeCheckIn(snapshot, cleanCode, direction)
+      await enqueueOfflineKioskEvent(selectedGymId, {
+        type: 'CODE_CHECKIN',
+        access_code: cleanCode,
+        direction,
+      })
+      setPendingSyncCount(getOfflineQueueCount(selectedGymId))
+      setResult(offlineResult as KioskResult)
       setCode('')
     } finally {
       setSubmitting(false)
     }
   }
 
-  // Facial Check-In / Check-Out
+  // Facial Check-In / Check-Out (Online + Offline 128D local matching)
   const handleFaceCheckIn = async (direction: 'ENTRADA' | 'SALIDA') => {
-    if (!supabase || !selectedGymId || !videoRef.current) return
+    if (!selectedGymId || !videoRef.current) return
     if (!cameraReady || !modelsReady) {
       toast.error('Espera un segundo mientras se inicia la cámara y el motor facial')
       return
@@ -316,25 +423,46 @@ export function KioskCheckInPage() {
         return
       }
 
-      const { data, error } = await supabase.rpc('kiosk_face_check_in', {
-        p_gym_id: selectedGymId,
-        p_descriptor: descriptor,
-        p_direction: direction,
-      })
-      if (error) {
-        toast.error('Error al verificar rostro', { description: error.message })
+      if (supabase && navigator.onLine) {
+        try {
+          const { data, error } = await supabase.rpc('kiosk_face_check_in', {
+            p_gym_id: selectedGymId,
+            p_descriptor: descriptor,
+            p_direction: direction,
+          })
+          if (!error && data) {
+            setFaceStatusMsg('Alinea tu rostro dentro del óvalo')
+            setResult(data as KioskResult)
+            return
+          }
+        } catch {
+          // fallback offline abajo
+        }
+      }
+
+      // Reconocimiento facial 128D 100% OFFLINE contra caché local / Hub LAN
+      const snapshot = await loadKioskSnapshot(selectedGymId)
+      if (!snapshot) {
+        toast.error('Sin internet y sin caché facial descargada')
         return
       }
+      const offlineResult = evaluateOfflineFaceCheckIn(snapshot, descriptor, direction)
+      await enqueueOfflineKioskEvent(selectedGymId, {
+        type: 'FACE_CHECKIN',
+        descriptor,
+        direction,
+      })
+      setPendingSyncCount(getOfflineQueueCount(selectedGymId))
       setFaceStatusMsg('Alinea tu rostro dentro del óvalo')
-      setResult(data as KioskResult)
+      setResult(offlineResult as KioskResult)
     } finally {
       setSubmitting(false)
     }
   }
 
-  // Capture & Save Facial Enrollment in 1 fast tap (2 quick frames averaged)
+  // Capture & Save Facial Enrollment in 1 fast tap (Online + Offline queue)
   const handleCaptureEnrollmentSample = async () => {
-    if (!supabase || !pendingEnrollment || !videoRef.current) return
+    if (!pendingEnrollment || !videoRef.current) return
     if (!cameraReady || !modelsReady) {
       toast.error('Esperando que la cámara esté lista...')
       return
@@ -354,17 +482,35 @@ export function KioskCheckInPage() {
       setEnrollmentSamples(samples)
 
       const avgVector = averageDescriptors(samples)
-      const { error } = await supabase.rpc('complete_kiosk_face_enrollment', {
-        p_request_id: pendingEnrollment.request_id,
-        p_descriptor: avgVector,
-      })
-      if (error) {
-        toast.error('No se pudo guardar el registro facial', { description: error.message })
-        setEnrollmentSamples([])
-        return
+      let savedOnline = false
+
+      if (supabase && navigator.onLine && !pendingEnrollment.request_id.startsWith('lan-')) {
+        try {
+          const { error } = await supabase.rpc('complete_kiosk_face_enrollment', {
+            p_request_id: pendingEnrollment.request_id,
+            p_descriptor: avgVector,
+          })
+          if (!error) savedOnline = true
+        } catch {
+          // fallback offline
+        }
       }
 
-      toast.success(`Rostro registrado exitosamente para ${pendingEnrollment.client_name}`)
+      if (!savedOnline && selectedGymId) {
+        await enqueueOfflineKioskEvent(selectedGymId, {
+          type: 'FACE_ENROLL',
+          client_id: pendingEnrollment.client_id,
+          request_id: pendingEnrollment.request_id,
+          descriptor: avgVector,
+        })
+        setPendingSyncCount(getOfflineQueueCount(selectedGymId))
+      }
+
+      toast.success(
+        savedOnline
+          ? `Rostro registrado exitosamente para ${pendingEnrollment.client_name}`
+          : `Rostro guardado en Modo Offline para ${pendingEnrollment.client_name} (se sincronizará al volver internet)`,
+      )
       setPendingEnrollment(null)
       setEnrollmentSamples([])
     } finally {
@@ -373,10 +519,15 @@ export function KioskCheckInPage() {
   }
 
   const handleCancelEnrollment = async () => {
-    if (!supabase || !pendingEnrollment) return
-    await supabase.rpc('cancel_kiosk_enrollment', {
-      p_request_id: pendingEnrollment.request_id,
-    })
+    if (!pendingEnrollment) return
+    if (selectedGymId) {
+      await sendHubFaceEnrollCancel(selectedGymId)
+    }
+    if (supabase && navigator.onLine && !pendingEnrollment.request_id.startsWith('lan-')) {
+      await supabase.rpc('cancel_kiosk_enrollment', {
+        p_request_id: pendingEnrollment.request_id,
+      })
+    }
     setPendingEnrollment(null)
     setEnrollmentSamples([])
     toast.info('Registro facial cancelado')
@@ -417,6 +568,12 @@ export function KioskCheckInPage() {
               alt={BRANDING.appName}
               className="h-9 w-auto max-w-[140px] object-contain"
             />
+            {(!isOnline || pendingSyncCount > 0) && (
+              <span className="inline-flex items-center gap-1.5 rounded border border-amber-500/50 bg-amber-500/15 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-amber-300">
+                <WifiOff className="h-3 w-3" />
+                {!isOnline ? 'Modo Offline Local' : `${pendingSyncCount} por sincronizar`}
+              </span>
+            )}
             <span className="hidden h-5 w-px bg-zinc-800 sm:block" />
             {gyms.length > 1 ? (
               <select

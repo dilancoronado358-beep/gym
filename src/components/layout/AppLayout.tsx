@@ -77,7 +77,7 @@ const DROPDOWN_NAV: NavDropdown[] = [
     label: 'Administración',
     items: [
       { key: 'notifications', label: 'Notificaciones', path: '/notificaciones', icon: Bell },
-      { key: 'tenants', label: 'Multi-Gimnasio', path: '/gimnasios', icon: Building2 },
+      { key: 'tenants', label: 'Organizaciones (Multi-Cuenta)', path: '/gimnasios', icon: Building2 },
       { key: 'settings', label: 'Configuración', path: '/configuracion', icon: Settings },
     ],
   },
