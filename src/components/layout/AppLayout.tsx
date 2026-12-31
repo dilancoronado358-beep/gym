@@ -7,6 +7,7 @@ import {
   CalendarCheck,
   ChevronDown,
   CreditCard,
+  DollarSign,
   Dumbbell,
   FileText,
   Fingerprint,
@@ -68,6 +69,7 @@ const DROPDOWN_NAV: NavDropdown[] = [
     id: 'finance',
     label: 'Finanzas',
     items: [
+      { key: 'receivables', label: 'Cuentas por Cobrar', path: '/cuentas-por-cobrar', icon: DollarSign },
       { key: 'invoices', label: 'Facturación', path: '/facturacion', icon: FileText },
       { key: 'reports', label: 'Reportes', path: '/reportes', icon: BarChart3 },
     ],

@@ -6,6 +6,7 @@ export type ModuleKey =
   | 'memberships'
   | 'access'
   | 'cash_register'
+  | 'receivables'
   | 'invoices'
   | 'staff'
   | 'routines'
@@ -33,6 +34,7 @@ export const ROLE_MODULE_ACCESS: Record<UserRole, ModuleKey[]> = {
     'memberships',
     'access',
     'cash_register',
+    'receivables',
     'invoices',
     'staff',
     'routines',
@@ -50,6 +52,7 @@ export const ROLE_MODULE_ACCESS: Record<UserRole, ModuleKey[]> = {
     'memberships',
     'access',
     'cash_register',
+    'receivables',
     'invoices',
     'staff',
     'routines',
@@ -65,6 +68,7 @@ export const ROLE_MODULE_ACCESS: Record<UserRole, ModuleKey[]> = {
     'clients',
     'memberships',
     'access',
+    'receivables',
     'invoices',
     'attendance',
     'notifications',
@@ -74,12 +78,13 @@ export const ROLE_MODULE_ACCESS: Record<UserRole, ModuleKey[]> = {
     'clients',
     'memberships',
     'cash_register',
+    'receivables',
     'invoices',
     'inventory',
     'reports',
   ],
   ENTRENADOR: ['dashboard', 'clients', 'routines', 'seccion_fit', 'attendance'],
-  CONTADOR: ['dashboard', 'cash_register', 'invoices', 'reports'],
+  CONTADOR: ['dashboard', 'cash_register', 'receivables', 'invoices', 'reports'],
 }
 
 export function canAccessModule(role: UserRole | undefined, moduleKey: ModuleKey): boolean {

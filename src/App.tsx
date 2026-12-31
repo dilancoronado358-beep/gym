@@ -19,6 +19,7 @@ import { KioskCheckInPage } from '@/pages/KioskCheckInPage'
 import { LoginPage } from '@/pages/LoginPage'
 import { MembershipsPage } from '@/pages/MembershipsPage'
 import { NotificationsPage } from '@/pages/NotificationsPage'
+import { ReceivablesPage } from '@/pages/ReceivablesPage'
 import { ReportsPage } from '@/pages/ReportsPage'
 import { RoutinesPage } from '@/pages/RoutinesPage'
 import { SeccionFitPage } from '@/pages/SeccionFitPage'
@@ -103,6 +104,7 @@ function AppRouter() {
         <Route path="/clientes" element={<RoleRoute moduleKey="clients"><ClientsPage /></RoleRoute>} />
         <Route path="/membresias" element={<RoleRoute moduleKey="memberships"><MembershipsPage /></RoleRoute>} />
         <Route path="/caja" element={<RoleRoute moduleKey="cash_register"><CashRegisterPage /></RoleRoute>} />
+        <Route path="/cuentas-por-cobrar" element={<RoleRoute moduleKey="receivables"><ReceivablesPage /></RoleRoute>} />
         <Route path="/accesos" element={<RoleRoute moduleKey="access"><AccessControlPage /></RoleRoute>} />
         <Route path="/asistencia" element={<RoleRoute moduleKey="attendance"><AttendancePage /></RoleRoute>} />
         <Route path="/personal" element={<RoleRoute moduleKey="staff"><StaffPage /></RoleRoute>} />

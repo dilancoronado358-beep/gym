@@ -135,6 +135,9 @@ export function InventoryPage() {
   const [bankReference, setBankReference] = useState('')
   const [discountInput, setDiscountInput] = useState('')
   const [cashReceivedInput, setCashReceivedInput] = useState('')
+  const [isCreditSale, setIsCreditSale] = useState(false)
+  const [creditInitialPayment, setCreditInitialPayment] = useState('0')
+  const [creditDueDate, setCreditDueDate] = useState('')
 
   // Queries
   const { data: categories = [] } = useQuery({
@@ -510,6 +513,14 @@ export function InventoryPage() {
       const pm = activePaymentMethod
       if (!pm) throw new Error('Selecciona un método de pago')
       if (cartTotal <= 0) throw new Error('El total debe ser mayor a 0')
+      if (isCreditSale && !saleClientId) {
+        throw new Error('Selecciona un cliente registrado para vender a crédito / a cuenta')
+      }
+
+      const paidNow = isCreditSale
+        ? Math.max(0, Math.min(cartTotal, Number(creditInitialPayment || 0)))
+        : cartTotal
+      const creditBalance = Math.max(0, Number((cartTotal - paidNow).toFixed(2)))
 
       // Asegurar caja abierta automáticamente
       let registerId: string | null = null
@@ -535,30 +546,37 @@ export function InventoryPage() {
         .map((i) => `${i.qty}x ${i.product.barcode || i.product.name}`)
         .join(', ')
 
-      const { data: payment, error: payErr } = await supabase
-        .from('payments')
-        .insert({
-          gym_id: activeGym.id,
-          cash_register_id: registerId,
-          receipt_number: receiptNo,
-          client_id: saleClientId || null,
-          concept: `Venta POS: ${itemsSummary}`.slice(0, 140),
-          amount: cartTotal,
-          payment_method_id: pm.id,
-          bank_reference: bankReference.trim() || null,
-          status: 'COMPLETADO',
-          created_by: user.id,
-        })
-        .select('id')
-        .single()
-      if (payErr) throw new Error(payErr.message)
+      let paymentId: string | null = null
+      if (paidNow > 0) {
+        const { data: payment, error: payErr } = await supabase
+          .from('payments')
+          .insert({
+            gym_id: activeGym.id,
+            cash_register_id: registerId,
+            receipt_number: receiptNo,
+            client_id: saleClientId || null,
+            concept:
+              creditBalance > 0
+                ? `Abono POS: ${itemsSummary}`.slice(0, 140)
+                : `Venta POS: ${itemsSummary}`.slice(0, 140),
+            amount: paidNow,
+            payment_method_id: pm.id,
+            bank_reference: bankReference.trim() || null,
+            status: 'COMPLETADO',
+            created_by: user.id,
+          })
+          .select('id')
+          .single()
+        if (payErr) throw new Error(payErr.message)
+        paymentId = payment.id
+      }
 
       const { data: sale, error: saleErr } = await supabase
         .from('sales')
         .insert({
           gym_id: activeGym.id,
           client_id: saleClientId || null,
-          payment_id: payment.id,
+          payment_id: paymentId,
           subtotal: cartSubtotal,
           discount: cartDiscount,
           total: cartTotal,
@@ -569,19 +587,52 @@ export function InventoryPage() {
         .single()
       if (saleErr) throw new Error(saleErr.message)
 
-      await supabase.from('invoices').insert({
-        gym_id: activeGym.id,
-        payment_id: payment.id,
-        client_id: saleClientId || null,
-        document_type: 'COMPROBANTE_VENTA',
-        sequential_number: receiptNo,
-        subtotal: cartSubtotal,
-        tax_rate: 0,
-        tax_amount: 0,
-        total: cartTotal,
-        status: 'COMPLETADO',
-        created_by: user.id,
-      })
+      if (paymentId) {
+        await supabase.from('invoices').insert({
+          gym_id: activeGym.id,
+          payment_id: paymentId,
+          client_id: saleClientId || null,
+          document_type: 'COMPROBANTE_VENTA',
+          sequential_number: receiptNo,
+          subtotal: paidNow,
+          tax_rate: 0,
+          tax_amount: 0,
+          total: paidNow,
+          status: 'COMPLETADO',
+          created_by: user.id,
+        })
+      }
+
+      if (isCreditSale && creditBalance > 0.009) {
+        const { data: recRow, error: recErr } = await supabase
+          .from('client_receivables')
+          .insert({
+            gym_id: activeGym.id,
+            client_id: saleClientId,
+            source_type: 'POS',
+            sale_id: sale.id,
+            concept: `Consumo POS (${receiptNo}): ${itemsSummary}`.slice(0, 160),
+            total_amount: cartTotal,
+            paid_amount: paidNow,
+            due_date: creditDueDate || null,
+            status: paidNow > 0 ? 'PARCIAL' : 'PENDIENTE',
+            created_by: user.id,
+          })
+          .select('id')
+          .single()
+        if (recErr) throw new Error(recErr.message)
+
+        if (paymentId && paidNow > 0 && recRow?.id) {
+          await supabase.from('receivable_payments').insert({
+            gym_id: activeGym.id,
+            receivable_id: recRow.id,
+            payment_id: paymentId,
+            amount: paidNow,
+            notes: `Abono inicial venta ${receiptNo}`,
+            created_by: user.id,
+          })
+        }
+      }
 
       for (const item of cart) {
         await supabase.from('sale_items').insert({
@@ -644,9 +695,13 @@ export function InventoryPage() {
       setCashReceivedInput('')
       setBankReference('')
       setSaleClientId('')
+      setIsCreditSale(false)
+      setCreditInitialPayment('0')
+      setCreditDueDate('')
       setTicketPreview(ticket)
       queryClient.invalidateQueries({ queryKey: ['products'] })
       queryClient.invalidateQueries({ queryKey: ['pos-sales-history'] })
+      queryClient.invalidateQueries({ queryKey: ['client-receivables'] })
       queryClient.invalidateQueries({ queryKey: ['dashboard-metrics'] })
       queryClient.invalidateQueries({ queryKey: ['cash-register-active'] })
     },
@@ -1046,6 +1101,50 @@ export function InventoryPage() {
                     ))}
                   </select>
                 </div>
+
+                {/* Opción: Vender a Crédito / A cuenta del cliente */}
+                <label className="flex items-center gap-2 rounded border border-border bg-secondary/40 px-2.5 py-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={isCreditSale}
+                    onChange={(e) => setIsCreditSale(e.target.checked)}
+                    className="h-3.5 w-3.5 accent-foreground"
+                  />
+                  <span className="font-medium">Dejar a cuenta / Crédito (Cuentas por Cobrar)</span>
+                </label>
+
+                {isCreditSale && (
+                  <div className="grid grid-cols-2 gap-2 rounded border border-amber-500/40 bg-amber-500/10 p-2.5">
+                    <div className="space-y-1">
+                      <label className="text-[10px] font-medium">Abono hoy ($)</label>
+                      <Input
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        max={cartTotal}
+                        value={creditInitialPayment}
+                        onChange={(e) => setCreditInitialPayment(e.target.value)}
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <label className="text-[10px] font-medium">Fecha límite</label>
+                      <Input
+                        type="date"
+                        value={creditDueDate}
+                        onChange={(e) => setCreditDueDate(e.target.value)}
+                      />
+                    </div>
+                    <p className="col-span-2 text-[10px] font-medium">
+                      Saldo a cuenta del cliente:{' '}
+                      <strong>
+                        {formatCurrency(
+                          Math.max(0, cartTotal - Number(creditInitialPayment || 0)),
+                          currency,
+                        )}
+                      </strong>
+                    </p>
+                  </div>
+                )}
 
                 {/* Método de pago como botones táctiles */}
                 <div className="space-y-1.5">

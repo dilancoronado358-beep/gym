@@ -120,6 +120,11 @@ export function KioskCheckInPage() {
     typeof navigator !== 'undefined' ? navigator.onLine : true,
   )
   const [pendingSyncCount, setPendingSyncCount] = useState(0)
+  const [clientDebtAlert, setClientDebtAlert] = useState<{
+    pending_balance: number
+    open_count: number
+    overdue_count: number
+  } | null>(null)
 
   const inputRef = useRef<HTMLInputElement>(null)
   const videoRef = useRef<HTMLVideoElement>(null)
@@ -324,6 +329,28 @@ export function KioskCheckInPage() {
       }
     }
   }, [cameraNeeded])
+
+  // Consultar si el cliente tiene saldo pendiente en Cuentas por Cobrar al mostrar resultado
+  useEffect(() => {
+    setClientDebtAlert(null)
+    if (!supabase || !navigator.onLine || !selectedGymId || !result?.found || !result?.client?.id) {
+      return
+    }
+    supabase
+      .rpc('get_client_pending_balance', {
+        p_gym_id: selectedGymId,
+        p_client_id: result.client.id,
+      })
+      .then(({ data }) => {
+        if (data && Number(data.pending_balance) > 0) {
+          setClientDebtAlert({
+            pending_balance: Number(data.pending_balance),
+            open_count: Number(data.open_count || 0),
+            overdue_count: Number(data.overdue_count || 0),
+          })
+        }
+      })
+  }, [result, selectedGymId])
 
   // Auto-reset result screen
   useEffect(() => {
@@ -952,6 +979,27 @@ export function KioskCheckInPage() {
                     {result.membership.days_remaining >= 0
                       ? `${result.membership.days_remaining} día(s) restantes`
                       : `Vencida (${Math.abs(result.membership.days_remaining)} d)`}
+                  </p>
+                </div>
+              )}
+
+              {/* Alerta de Saldo Pendiente (Cuentas por Cobrar) */}
+              {result.found && clientDebtAlert && clientDebtAlert.pending_balance > 0 && (
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded border border-amber-500/60 bg-amber-500/15 px-5 py-3.5 text-amber-200">
+                  <div>
+                    <p className="text-xs font-bold uppercase tracking-wider text-amber-300">
+                      Saldo Pendiente en Recepción
+                    </p>
+                    <p className="text-xs text-amber-100/90">
+                      Tienes {clientDebtAlert.open_count} cuenta(s) abierta(s)
+                      {clientDebtAlert.overdue_count > 0
+                        ? ` (${clientDebtAlert.overdue_count} vencida/s)`
+                        : ''}
+                      . Acércate a recepción para abonar.
+                    </p>
+                  </div>
+                  <p className="font-mono text-2xl font-bold tabular-nums text-amber-300">
+                    ${clientDebtAlert.pending_balance.toFixed(2)}
                   </p>
                 </div>
               )}

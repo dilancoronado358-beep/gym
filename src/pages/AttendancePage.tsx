@@ -47,24 +47,39 @@ export function AttendancePage() {
       hour: `${String(i + 5).padStart(2, '0')}:00`,
       count: 0,
     }))
-    const clientCounts = new Map<string, { name: string; doc: string; visits: number }>()
+    const clientCounts = new Map<
+      string,
+      { name: string; doc: string; visits: number; daysSet: Set<string> }
+    >()
 
     for (const e of entries) {
-      const h = new Date(e.accessed_at).getHours()
+      const dt = new Date(e.accessed_at)
+      const h = dt.getHours()
       if (h >= 5 && h <= 23) byHour[h - 5].count++
       if (e.client_id && e.clients) {
+        const dayKey = `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(
+          dt.getDate(),
+        ).padStart(2, '0')}`
         const cur = clientCounts.get(e.client_id) ?? {
           name: `${e.clients.first_name} ${e.clients.last_name}`,
           doc: e.clients.document_id,
           visits: 0,
+          daysSet: new Set<string>(),
         }
         cur.visits++
+        cur.daysSet.add(dayKey)
         clientCounts.set(e.client_id, cur)
       }
     }
 
     const topClients = Array.from(clientCounts.values())
-      .sort((a, b) => b.visits - a.visits)
+      .map((c) => ({
+        name: c.name,
+        doc: c.doc,
+        days: c.daysSet.size,
+        visits: c.visits,
+      }))
+      .sort((a, b) => b.days - a.days || b.visits - a.visits)
       .slice(0, 10)
 
     const inactiveClients = (activeClients as any[])
@@ -112,8 +127,8 @@ export function AttendancePage() {
             onClick={() =>
               exportToExcelCSV(
                 `asistencia-${periodDays}d.csv`,
-                ['Cliente', 'Identificación', 'Visitas'],
-                analytics.topClients.map((c) => [c.name, c.doc, c.visits]),
+                ['Cliente', 'Identificación', 'Días asistidos', 'Visitas totales'],
+                analytics.topClients.map((c) => [c.name, c.doc, c.days, c.visits]),
               )
             }
           >
@@ -178,7 +193,14 @@ export function AttendancePage() {
                     <p className="font-medium">{c.name}</p>
                     <p className="text-[11px] text-muted-foreground">{c.doc}</p>
                   </div>
-                  <span className="font-semibold tabular-nums">{c.visits} visitas</span>
+                  <div className="text-right tabular-nums">
+                    <p className="font-semibold">
+                      {c.days} {c.days === 1 ? 'día' : 'días'}
+                    </p>
+                    <p className="text-[11px] text-muted-foreground">
+                      {c.visits} {c.visits === 1 ? 'visita' : 'visitas'}
+                    </p>
+                  </div>
                 </div>
               ))
             )}

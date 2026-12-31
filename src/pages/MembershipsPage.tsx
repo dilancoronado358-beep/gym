@@ -90,6 +90,8 @@ export function MembershipsPage() {
     start_date: new Date().toISOString().slice(0, 10),
     custom_price: '',
     discount: '0',
+    paid_now: '',
+    due_date: '',
     register_payment: true,
     payment_method_id: '',
     bank_reference: '',
@@ -222,30 +224,52 @@ export function MembershipsPage() {
         performed_by: user.id,
       })
 
-      if (assignForm.register_payment && computedTotal > 0) {
+      const amountPaidToday = !assignForm.register_payment
+        ? 0
+        : assignForm.paid_now !== ''
+          ? Math.max(0, Math.min(computedTotal, Number(assignForm.paid_now)))
+          : computedTotal
+      const remainingBalance = Math.max(0, Number((computedTotal - amountPaidToday).toFixed(2)))
+
+      let createdPaymentId: string | null = null
+
+      if (assignForm.register_payment && amountPaidToday > 0) {
         const pmId = assignForm.payment_method_id || paymentMethods[0]?.id
         if (!pmId) throw new Error('Configura al menos un método de pago')
 
-        const { data: openRegister } = await supabase
-          .from('cash_registers')
-          .select('id')
-          .eq('gym_id', activeGym.id)
-          .eq('status', 'ABIERTA')
-          .order('opened_at', { ascending: false })
-          .limit(1)
-          .maybeSingle()
+        let registerId: string | null = null
+        try {
+          const { data: ensuredId } = await supabase.rpc('ensure_open_cash_register', {
+            p_gym_id: activeGym.id,
+            p_opening_balance: 0,
+          })
+          if (ensuredId) registerId = String(ensuredId)
+        } catch {
+          const { data: openRegister } = await supabase
+            .from('cash_registers')
+            .select('id')
+            .eq('gym_id', activeGym.id)
+            .eq('status', 'ABIERTA')
+            .order('opened_at', { ascending: false })
+            .limit(1)
+            .maybeSingle()
+          registerId = openRegister?.id ?? null
+        }
 
         const receiptNo = `MEM-${Date.now().toString().slice(-6)}`
         const { data: payData, error: pErr } = await supabase
           .from('payments')
           .insert({
             gym_id: activeGym.id,
-            cash_register_id: openRegister?.id ?? null,
+            cash_register_id: registerId,
             receipt_number: receiptNo,
             client_id: assignForm.client_id,
             membership_id: created.id,
-            concept: `Membresía: ${selectedPlan.name}`,
-            amount: computedTotal,
+            concept:
+              remainingBalance > 0
+                ? `Abono inicial membresía: ${selectedPlan.name}`
+                : `Membresía: ${selectedPlan.name}`,
+            amount: amountPaidToday,
             payment_method_id: pmId,
             bank_reference: assignForm.bank_reference.trim() || null,
             status: 'COMPLETADO',
@@ -254,6 +278,7 @@ export function MembershipsPage() {
           .select('id')
           .single()
         if (pErr) throw new Error(pErr.message)
+        createdPaymentId = payData.id
 
         await supabase.from('invoices').insert({
           gym_id: activeGym.id,
@@ -261,19 +286,54 @@ export function MembershipsPage() {
           client_id: assignForm.client_id,
           document_type: 'COMPROBANTE_MENSUALIDAD',
           sequential_number: receiptNo,
-          subtotal: computedTotal,
+          subtotal: amountPaidToday,
           tax_rate: 0,
           tax_amount: 0,
-          total: computedTotal,
+          total: amountPaidToday,
           status: 'COMPLETADO',
           created_by: user.id,
         })
+      }
+
+      // Si pagó parcialmente (o no pagó aún), registrar saldo en Cuentas por Cobrar
+      if (remainingBalance > 0.009) {
+        const { data: recRow, error: recErr } = await supabase
+          .from('client_receivables')
+          .insert({
+            gym_id: activeGym.id,
+            client_id: assignForm.client_id,
+            source_type: 'MEMBRESIA',
+            membership_id: created.id,
+            concept: `Saldo membresía: ${selectedPlan.name}`,
+            total_amount: computedTotal,
+            paid_amount: amountPaidToday,
+            due_date: assignForm.due_date || null,
+            status: amountPaidToday > 0 ? 'PARCIAL' : 'PENDIENTE',
+            notes: assignForm.notes.trim() || null,
+            created_by: user.id,
+          })
+          .select('id')
+          .single()
+        if (recErr) throw new Error(recErr.message)
+
+        if (createdPaymentId && amountPaidToday > 0 && recRow?.id) {
+          await supabase.from('receivable_payments').insert({
+            gym_id: activeGym.id,
+            receivable_id: recRow.id,
+            payment_id: createdPaymentId,
+            amount: amountPaidToday,
+            notes: 'Abono inicial al asignar membresía',
+            created_by: user.id,
+          })
+        }
       }
     },
     onSuccess: () => {
       toast.success('Membresía registrada correctamente')
       queryClient.invalidateQueries({ queryKey: ['memberships'] })
+      queryClient.invalidateQueries({ queryKey: ['client-receivables'] })
       queryClient.invalidateQueries({ queryKey: ['dashboard-metrics'] })
+      queryClient.invalidateQueries({ queryKey: ['cash-register-active'] })
       setAssignOpen(false)
     },
     onError: (err: Error) => toast.error(err.message),
@@ -463,6 +523,8 @@ export function MembershipsPage() {
                   start_date: new Date().toISOString().slice(0, 10),
                   custom_price: defaultPlan ? String(defaultPlan.price) : '',
                   discount: '0',
+                  paid_now: '',
+                  due_date: '',
                   register_payment: true,
                   payment_method_id: paymentMethods[0]?.id ?? '',
                   bank_reference: '',
@@ -616,6 +678,8 @@ export function MembershipsPage() {
                                 ? String(matchedPlan.price)
                                 : String(m.price_charged),
                               discount: '0',
+                              paid_now: '',
+                              due_date: '',
                               register_payment: true,
                               payment_method_id: paymentMethods[0]?.id ?? '',
                               bank_reference: '',
@@ -736,6 +800,8 @@ export function MembershipsPage() {
                                         : new Date().toISOString().slice(0, 10),
                                     custom_price: matchedPlan ? String(matchedPlan.price) : String(m.price_charged),
                                     discount: '0',
+                                    paid_now: '',
+                                    due_date: '',
                                     register_payment: true,
                                     payment_method_id: paymentMethods[0]?.id ?? '',
                                     bank_reference: '',
@@ -987,30 +1053,74 @@ export function MembershipsPage() {
           </label>
 
           {assignForm.register_payment && (
-            <div className="grid gap-3 sm:grid-cols-2">
-              <div className="space-y-1">
-                <label className="font-medium">Método de pago</label>
-                <select
-                  value={assignForm.payment_method_id}
-                  onChange={(e) =>
-                    setAssignForm({ ...assignForm, payment_method_id: e.target.value })
-                  }
-                  className="h-10 w-full rounded border border-input bg-card px-3 text-sm"
-                >
-                  {(paymentMethods as any[]).map((pm) => (
-                    <option key={pm.id} value={pm.id}>
-                      {pm.name}
-                    </option>
-                  ))}
-                </select>
+            <div className="space-y-3">
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div className="space-y-1">
+                  <label className="font-medium">Abono pagado hoy ({currency})</label>
+                  <Input
+                    type="number"
+                    min="0"
+                    max={computedTotal}
+                    step="0.01"
+                    placeholder={`${computedTotal.toFixed(2)} (pago completo)`}
+                    value={assignForm.paid_now}
+                    onChange={(e) => setAssignForm({ ...assignForm, paid_now: e.target.value })}
+                  />
+                  <p className="text-[10px] text-muted-foreground">
+                    Déjalo vacío para pago completo, o escribe un abono parcial (el resto irá a
+                    Cuentas por Cobrar).
+                  </p>
+                </div>
+                <div className="space-y-1">
+                  <label className="font-medium">Fecha límite del saldo (si es parcial)</label>
+                  <Input
+                    type="date"
+                    value={assignForm.due_date}
+                    onChange={(e) => setAssignForm({ ...assignForm, due_date: e.target.value })}
+                  />
+                </div>
               </div>
-              <div className="space-y-1">
-                <label className="font-medium">Referencia bancaria (si aplica)</label>
-                <Input
-                  value={assignForm.bank_reference}
-                  onChange={(e) => setAssignForm({ ...assignForm, bank_reference: e.target.value })}
-                  placeholder="Nro. transferencia / voucher"
-                />
+
+              {assignForm.paid_now !== '' &&
+                Number(assignForm.paid_now) < computedTotal && (
+                  <div className="rounded border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-[11px] font-medium">
+                    Saldo pendiente que se registrará en Cuentas por Cobrar:{' '}
+                    <strong>
+                      {formatCurrency(
+                        Math.max(0, computedTotal - Number(assignForm.paid_now || 0)),
+                        currency,
+                      )}
+                    </strong>
+                  </div>
+                )}
+
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div className="space-y-1">
+                  <label className="font-medium">Método de pago</label>
+                  <select
+                    value={assignForm.payment_method_id}
+                    onChange={(e) =>
+                      setAssignForm({ ...assignForm, payment_method_id: e.target.value })
+                    }
+                    className="h-10 w-full rounded border border-input bg-card px-3 text-sm"
+                  >
+                    {(paymentMethods as any[]).map((pm) => (
+                      <option key={pm.id} value={pm.id}>
+                        {pm.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="space-y-1">
+                  <label className="font-medium">Referencia bancaria (si aplica)</label>
+                  <Input
+                    value={assignForm.bank_reference}
+                    onChange={(e) =>
+                      setAssignForm({ ...assignForm, bank_reference: e.target.value })
+                    }
+                    placeholder="Nro. transferencia / voucher"
+                  />
+                </div>
               </div>
             </div>
           )}
