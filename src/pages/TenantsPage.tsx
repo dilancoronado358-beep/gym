@@ -8,6 +8,9 @@ import {
   CheckCircle2,
   Copy,
   Dumbbell,
+  Eye,
+  EyeOff,
+  KeyRound,
   Plus,
   Power,
   RotateCcw,
@@ -79,6 +82,10 @@ export function TenantsPage() {
 
   // Add User & Assign to Organization modal
   const [userModalOpen, setUserModalOpen] = useState(false)
+  const [changePassOpen, setChangePassOpen] = useState(false)
+  const [newPassword, setNewPassword] = useState('')
+  const [confirmPassword, setConfirmPassword] = useState('')
+  const [showNewPassword, setShowNewPassword] = useState(false)
   const [deleteOrgTarget, setDeleteOrgTarget] = useState<OrgOverview | null>(null)
   const [resetOrgTarget, setResetOrgTarget] = useState<OrgOverview | null>(null)
   const [keepConfigOnReset, setKeepConfigOnReset] = useState(true)
@@ -297,6 +304,43 @@ export function TenantsPage() {
     onError: (err: Error) => toast.error(err.message),
   })
 
+  const changeMyPasswordMutation = useMutation({
+    mutationFn: async () => {
+      if (!supabase) throw new Error('Sesión no activa')
+      if (newPassword.length < 6) {
+        throw new Error('La nueva contraseña debe tener al menos 6 caracteres')
+      }
+      if (newPassword !== confirmPassword) {
+        throw new Error('Las contraseñas no coinciden')
+      }
+      const { error } = await supabase.auth.updateUser({ password: newPassword })
+      if (error) throw new Error(error.message)
+    },
+    onSuccess: () => {
+      toast.success('Tu contraseña ha sido actualizada correctamente')
+      setChangePassOpen(false)
+      setNewPassword('')
+      setConfirmPassword('')
+      setShowNewPassword(false)
+    },
+    onError: (err: Error) => toast.error(err.message),
+  })
+
+  const sendUserResetMutation = useMutation({
+    mutationFn: async (email: string) => {
+      if (!supabase) throw new Error('Sesión no activa')
+      const { error } = await supabase.auth.resetPasswordForEmail(email, {
+        redirectTo: `${window.location.origin}/login`,
+      })
+      if (error) throw new Error(error.message)
+      return email
+    },
+    onSuccess: (email) => {
+      toast.success(`Enlace de restablecimiento enviado a ${email}`)
+    },
+    onError: (err: Error) => toast.error(err.message),
+  })
+
   const deleteOrgMutation = useMutation({
     mutationFn: async (orgId: string) => {
       if (!supabase) throw new Error('Sesión no activa')
@@ -340,6 +384,18 @@ export function TenantsPage() {
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              setNewPassword('')
+              setConfirmPassword('')
+              setChangePassOpen(true)
+            }}
+          >
+            <KeyRound className="h-3.5 w-3.5" />
+            Mi Contraseña
+          </Button>
           <Button
             variant="outline"
             size="sm"
@@ -653,6 +709,34 @@ export function TenantsPage() {
                         </option>
                       ))}
                     </select>
+                    {u.id === user?.id ? (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className="w-full"
+                        onClick={() => {
+                          setNewPassword('')
+                          setConfirmPassword('')
+                          setChangePassOpen(true)
+                        }}
+                      >
+                        <KeyRound className="h-3.5 w-3.5" />
+                        Cambiar mi contraseña
+                      </Button>
+                    ) : (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className="w-full"
+                        disabled={sendUserResetMutation.isPending}
+                        onClick={() => sendUserResetMutation.mutate(u.email)}
+                      >
+                        <KeyRound className="h-3.5 w-3.5" />
+                        Enviar enlace de clave
+                      </Button>
+                    )}
                   </div>
                 </div>
               ))
@@ -670,18 +754,19 @@ export function TenantsPage() {
                     <th className="px-4 py-2.5">Rol</th>
                     <th className="px-4 py-2.5">Estado</th>
                     <th className="px-4 py-2.5">Último acceso</th>
+                    <th className="px-4 py-2.5 text-right">Acciones</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border">
                   {loadingUsers ? (
                     <tr>
-                      <td colSpan={5} className="px-4 py-8 text-center text-muted-foreground">
+                      <td colSpan={6} className="px-4 py-8 text-center text-muted-foreground">
                         Cargando usuarios...
                       </td>
                     </tr>
                   ) : globalUsers.length === 0 ? (
                     <tr>
-                      <td colSpan={5} className="px-4 py-8 text-center text-muted-foreground">
+                      <td colSpan={6} className="px-4 py-8 text-center text-muted-foreground">
                         Ejecuta la migración 0010 para administrar usuarios globales.
                       </td>
                     </tr>
@@ -755,6 +840,36 @@ export function TenantsPage() {
                         </td>
                         <td className="px-4 py-2.5 text-muted-foreground tabular-nums">
                           {formatDateTime(u.last_login_at)}
+                        </td>
+                        <td className="px-4 py-2.5 text-right">
+                          {u.id === user?.id ? (
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              className="h-7 text-[11px]"
+                              onClick={() => {
+                                setNewPassword('')
+                                setConfirmPassword('')
+                                setChangePassOpen(true)
+                              }}
+                            >
+                              <KeyRound className="h-3 w-3" />
+                              Cambiar mi clave
+                            </Button>
+                          ) : (
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="sm"
+                              className="h-7 text-[11px] text-muted-foreground hover:text-foreground"
+                              disabled={sendUserResetMutation.isPending}
+                              onClick={() => sendUserResetMutation.mutate(u.email)}
+                            >
+                              <KeyRound className="h-3 w-3" />
+                              Restablecer clave
+                            </Button>
+                          )}
                         </td>
                       </tr>
                     ))
@@ -1015,6 +1130,66 @@ export function TenantsPage() {
             </div>
           </div>
         )}
+      </Modal>
+
+      {/* Modal: Change My Password */}
+      <Modal
+        open={changePassOpen}
+        onClose={() => setChangePassOpen(false)}
+        title="Cambiar mi Contraseña"
+        description={`Actualiza la contraseña de acceso para ${user?.email || 'tu cuenta'}.`}
+        maxWidth="sm"
+      >
+        <form
+          onSubmit={(e) => {
+            e.preventDefault()
+            changeMyPasswordMutation.mutate()
+          }}
+          className="space-y-3 text-xs"
+        >
+          <div className="space-y-1">
+            <label className="font-medium">Nueva contraseña *</label>
+            <div className="relative">
+              <Input
+                type={showNewPassword ? 'text' : 'password'}
+                placeholder="Mínimo 6 caracteres"
+                value={newPassword}
+                onChange={(e) => setNewPassword(e.target.value)}
+                required
+                minLength={6}
+                className="pr-9"
+              />
+              <button
+                type="button"
+                onClick={() => setShowNewPassword((s) => !s)}
+                className="absolute right-2.5 top-2.5 text-muted-foreground hover:text-foreground cursor-pointer"
+              >
+                {showNewPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+              </button>
+            </div>
+          </div>
+
+          <div className="space-y-1">
+            <label className="font-medium">Confirmar nueva contraseña *</label>
+            <Input
+              type={showNewPassword ? 'text' : 'password'}
+              placeholder="Repite la nueva contraseña"
+              value={confirmPassword}
+              onChange={(e) => setConfirmPassword(e.target.value)}
+              required
+              minLength={6}
+            />
+          </div>
+
+          <div className="flex justify-end gap-2 border-t border-border pt-3">
+            <Button type="button" variant="outline" onClick={() => setChangePassOpen(false)}>
+              Cancelar
+            </Button>
+            <Button type="submit" disabled={changeMyPasswordMutation.isPending}>
+              {changeMyPasswordMutation.isPending ? 'Actualizando...' : 'Guardar Contraseña'}
+            </Button>
+          </div>
+        </form>
       </Modal>
 
       {/* Modal: Confirm Delete Organization */}
