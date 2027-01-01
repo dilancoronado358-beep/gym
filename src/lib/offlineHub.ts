@@ -83,6 +83,10 @@ export function getLocalHubUrl(): string {
       return normalized
     }
   }
+  // Si la app se abrió directamente desde el Hub Local (puerto 4545), auto-detectar el origen sin configuración manual
+  if (window.location.port === '4545') {
+    return window.location.origin
+  }
   return window.localStorage.getItem(HUB_URL_KEY) || ''
 }
 

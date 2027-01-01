@@ -20,6 +20,51 @@ import { fileURLToPath } from 'node:url'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const STATE_FILE = path.join(__dirname, 'hub-state.json')
+const DIST_DIR = path.resolve(__dirname, '..', 'dist')
+
+const MIME_TYPES = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.mjs': 'application/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.webmanifest': 'application/manifest+json; charset=utf-8',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.svg': 'image/svg+xml',
+  '.ico': 'image/x-icon',
+  '.webp': 'image/webp',
+  '.woff2': 'font/woff2',
+  '.bin': 'application/octet-stream',
+}
+
+function tryServeStatic(pathname, res) {
+  if (!fs.existsSync(DIST_DIR)) return false
+
+  const safePath = path.normalize(decodeURIComponent(pathname)).replace(/^(\.\.(\/|\\|$))+/, '')
+  let filePath = path.join(DIST_DIR, safePath === '/' || safePath === '\\' ? 'index.html' : safePath)
+
+  if (fs.existsSync(filePath) && fs.statSync(filePath).isDirectory()) {
+    filePath = path.join(filePath, 'index.html')
+  }
+
+  // SPA fallback para rutas de React Router (/temporizador, /pantalla-registro, /mi-rutina, etc.)
+  if (!fs.existsSync(filePath)) {
+    if (path.extname(safePath)) return false
+    filePath = path.join(DIST_DIR, 'index.html')
+    if (!fs.existsSync(filePath)) return false
+  }
+
+  const ext = path.extname(filePath).toLowerCase()
+  const mime = MIME_TYPES[ext] || 'application/octet-stream'
+  res.writeHead(200, {
+    'Content-Type': mime,
+    'Cache-Control': ext === '.html' ? 'no-cache' : 'public, max-age=31536000',
+  })
+  fs.createReadStream(filePath).pipe(res)
+  return true
+}
 
 const PORT = Number(process.env.PORT || 4545)
 const SUPABASE_URL = process.env.SUPABASE_URL || ''
@@ -382,15 +427,26 @@ const server = http.createServer(async (req, res) => {
     })
   }
 
+  // ==================== SERVIR APLICACIÓN WEB OFFLINE (dist/) ====================
+  if (req.method === 'GET' && !pathname.startsWith('/api/')) {
+    if (tryServeStatic(pathname, res)) return
+  }
+
   return sendJson(res, 404, { error: 'Ruta no encontrada' })
 })
 
 server.listen(PORT, '0.0.0.0', () => {
   const ips = getLanIps()
-  console.log(`\n[ENSING Local Hub] Activo en puerto ${PORT}`)
-  console.log(`  Local:  http://localhost:${PORT}`)
+  const hasDist = fs.existsSync(path.join(DIST_DIR, 'index.html'))
+  console.log(`\n=============================================================`)
+  console.log(`  ENSING Fit — Hub Local Offline Activo (Puerto ${PORT})`)
+  console.log(`=============================================================`)
+  console.log(`  En esta PC:   http://localhost:${PORT}`)
   for (const ip of ips) {
-    console.log(`  Red LAN: http://${ip}:${PORT}`)
+    console.log(`  En tu Wi-Fi:  http://${ip}:${PORT}`)
+    console.log(`    -> TV:      http://${ip}:${PORT}/temporizador`)
+    console.log(`    -> Tablet:  http://${ip}:${PORT}/pantalla-registro`)
   }
-  console.log('  Listo para conectar TV, Tablet Facial y Celular sin internet.\n')
+  console.log(`  App Offline:  ${hasDist ? 'LISTA (dist/ encontrada)' : 'Falta compilar (ejecuta npm run build)'}`)
+  console.log(`=============================================================\n`)
 })
